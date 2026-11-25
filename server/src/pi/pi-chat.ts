@@ -14,7 +14,6 @@ import {
 import { join } from 'node:path';
 import { config } from '../config.ts';
 import { setBackend } from '../health.ts';
-import { AsyncQueue } from '../util/async-queue.ts';
 import type { ModelCatalog } from './model-catalog.ts';
 import {
   RawSessionHost,
@@ -24,11 +23,10 @@ import {
   type TeardownReason,
 } from './session-host.ts';
 import { crewAbortOwned, crewActiveFor, crewless } from './crew.ts';
-import type { SessionRef } from '../chat-engine.ts';
+import type { ChatTurnOptions, SessionRef, ToolGuard } from '../chat-engine.ts';
 import type {
   ChatChunk,
   ChatCommandsResult,
-  ChatImageAttachment,
   ChatSessionInfo,
   ChatTimelineItem,
 } from '../../../src/shared/transport/protocol.ts';
@@ -37,13 +35,11 @@ import { resolvePiModel } from './default-model.ts';
 import { projectPathIndex, type ProjectPaths } from '../projects/registry.ts';
 import { remapCwd } from '../projects/remap.ts';
 import {
-  CHAT_CLOSED,
   FOLDER_NOT_FOUND,
   TURN_IN_PROGRESS,
   WireCallError,
 } from '../../../src/shared/transport/errors.ts';
-import { ApprovalBroker } from '../security/approval-broker.ts';
-import { VaultGuard } from '../security/vault.ts';
+import { SlotChannel } from '../slot-channel.ts';
 import { listRecentSessions } from './session-index.ts';
 import { guardedSessionPath } from './session-file.ts';
 import { describeManager, toActiveCustomEvents, toSessionInfo, toTimeline } from './session-transcript.ts';
@@ -138,22 +134,8 @@ export interface PiChatSlotOptions {
   crewActive?: (sessionId: string) => number;
   /** Abort every pi-crew subagent a session owns; pi-crew's process runtime by default. */
   crewAbort?: (sessionId: string) => void;
-}
-
-/**
- * The guard surface PiChat installs on every session before its first turn.
- *
- * Production binds VaultGuard; the promotion live canary binds its own
- * deny-all guard so no tool ever executes. Structural on purpose: a guard
- * factory must not be forced to construct a VaultGuard it does not need.
- */
-export interface ToolGuard {
-  guard(
-    callId: string,
-    tool: string,
-    args: unknown,
-    signal?: AbortSignal,
-  ): Promise<{ block: true; reason: string } | undefined>;
+  /** The slot's shared protocol (turn gate, observers, identity, approvals); a channel of its own by default. */
+  channel?: SlotChannel;
 }
 
 type GuardFactory = () => Promise<ToolGuard>;
@@ -248,19 +230,6 @@ export function providerErrorText(raw: string | undefined): string {
   return text.length > 600 ? `${text.slice(0, 597)}…` : text;
 }
 
-/** Optional per-turn model + effort override, carried from the composer. */
-export interface ChatTurnOptions {
-  provider?: string;
-  model?: string;
-  effort?: string;
-  /**
-   * Images pasted or dropped into the composer. Deliberately not part of
-   * `applyTurnOptions`: they belong to the one dispatched turn, not to session
-   * state that outlives it.
-   */
-  images?: ChatImageAttachment[];
-}
-
 /**
  * The chat-orchestrator seam's server half: embeds one pi AgentSession routed to
  * the configured model and turns its push-based event stream into an async
@@ -293,9 +262,6 @@ export class PiChat {
   /** Set by dispose(): the slot is gone, and nothing builds again. */
   private disposed = false;
   private root = config.primaryWorkspaceRoot;
-  /** Listeners of the identity hook, and the identity last reported to them. */
-  private readonly identityListeners = new Set<(ref: SessionRef | null) => void>();
-  private identity: string | null = null;
   /**
    * Sessions this slot switched away from, which may still own running pi-crew
    * subagents (they keep running, as in pi's TUI; decision 13). Forgotten once
@@ -308,21 +274,13 @@ export class PiChat {
    * reachable Leeboard still constructs and sends turns.
    */
   private readonly sources: PiChatHistorySources;
-  private readonly approvals = new ApprovalBroker();
-
   /**
-   * Observers of the open session's role-custom messages (the observation
-   * stream). One subscription is armed per live host; the browser re-subscribes
-   * on chat load and reconnect, so a swap never leaks a stale subscription.
+   * The slot's shared protocol: the client-turn gate and its framing, the
+   * observation stream (one session subscription is armed per live host; the
+   * browser re-subscribes on chat load and reconnect, so a swap never leaks a
+   * stale subscription), identity reports and the approval bridge.
    */
-  private readonly observeSubscribers = new Set<(chunk: ChatChunk) => void>();
-  /** Ends each open observation stream; dispose() calls them all. */
-  private readonly observeClosers = new Set<() => void>();
-
-  /** Push an observation chunk to every subscriber, never into a send stream. */
-  private broadcast(chunk: ChatChunk): void {
-    for (const push of this.observeSubscribers) push(chunk);
-  }
+  private readonly channel: SlotChannel;
 
   /**
    * Announce a completed new/open/re-root to every observation subscriber:
@@ -333,19 +291,8 @@ export class PiChat {
   private async broadcastSessionChanged(origin: string | null): Promise<void> {
     const session = await this.liveSession();
     const info = session ? describeManager(session.sessionManager) : null;
-    this.broadcast({ kind: 'session-changed', origin, session: info });
+    this.channel.broadcast({ kind: 'session-changed', origin, session: info });
   }
-
-  /**
-   * Whether one client turn (`chat.send`) is currently in flight on the live
-   * session. Set synchronously at the start of an accepted `send`, cleared in
-   * its outer `finally`. Runs pi-crew triggered are not client turns.
-   */
-  private clientTurnInFlight = false;
-  /** The client whose turn is in flight (null when unclaimed). */
-  private turnOrigin: string | null = null;
-  /** The stream of the client turn in flight, so closing the slot can fail it. */
-  private turnQueue: AsyncQueue<ChatChunk> | null = null;
 
   /**
    * Live sessions running a run no `chat.send` started (pi-crew's
@@ -406,14 +353,7 @@ export class PiChat {
   ) {
     this.sources = historySources ?? productionHistorySources();
     this.slot = slot;
-    // Every approval also reaches every view of the slot, tagged with whose
-    // turn asked, so any of them can answer (the turn's own stream gets it too).
-    this.approvals.onRequest((chunk) => {
-      if (chunk.kind !== 'approval-request') return;
-      this.broadcast({ ...chunk, origin: this.clientTurnInFlight ? this.turnOrigin : 'agent' });
-    });
-    // An answer, from whichever view gave it, settles the card in every view.
-    this.approvals.onResolved((chunk) => this.broadcast(chunk));
+    this.channel = slot.channel ?? new SlotChannel('pi');
     if (slot.root !== undefined) this.root = slot.root;
     this.buildManager = slot.fresh
       ? () => SessionManager.create(this.root, this.sessionDir)
@@ -446,18 +386,14 @@ export class PiChat {
 
   /** Calls `listener` with the held session each time it changes; returns the unsubscribe. */
   onIdentity(listener: (ref: SessionRef | null) => void): () => void {
-    this.identityListeners.add(listener);
-    return () => this.identityListeners.delete(listener);
+    return this.channel.onIdentity(listener);
   }
 
   /** Tell the identity listeners about the live session, if it is not the one they last heard. */
   private reportIdentity(): void {
     const id = (this.live?.session.sessionManager ?? this.armed)?.getSessionId() ?? null;
-    if (id === this.identity) return;
-    this.identity = id;
-    if (id !== null) this.left.delete(id);
-    const ref = id === null ? null : { engine: 'pi' as const, id };
-    for (const listener of this.identityListeners) listener(ref);
+    // Back on a session it left: that one is held again, not left behind.
+    if (this.channel.reportIdentity(id) && id !== null) this.left.delete(id);
   }
 
   /** The live (or armed) session's identity, read without building one. */
@@ -509,7 +445,7 @@ export class PiChat {
 
   /** A client turn is in flight, or a run nobody sent (a pi-crew delivery) is streaming. */
   busy(): boolean {
-    return this.clientTurnInFlight || (this.live?.session.isStreaming ?? false);
+    return this.channel.turnInFlight || (this.live?.session.isStreaming ?? false);
   }
 
   /** pi runs in-process: there is never a child process to count. */
@@ -556,9 +492,8 @@ export class PiChat {
   async dispose(): Promise<void> {
     this.disposed = true;
     this.armed = null;
-    // A turn still running ends with a reason, not as if it had finished.
-    this.turnQueue?.fail(new WireCallError('this chat was closed while the turn ran', CHAT_CLOSED));
-    for (const close of this.observeClosers) close();
+    // A turn still running ends with a reason, not as if it had finished; every view stops following.
+    this.channel.dispose();
     const quit = await this.disposeLiveSession('quit');
     if (!quit && this.crew) {
       const abort = this.slot.crewAbort ?? crewAbortOwned;
@@ -799,16 +734,16 @@ export class PiChat {
     // history, before any live event listener can observe a new event.
     this.customIdState(session);
     session.subscribe((event) => {
-      this.mapCustomMessage(session, event, (chunk) => this.broadcast(chunk));
+      this.mapCustomMessage(session, event, (chunk) => this.channel.broadcast(chunk));
       // Turn lifecycle for runs nobody's `chat.send` started: pi-crew
       // delivers results with triggerTurn and starts an owner turn itself.
       // Membership is captured at start (a client send may begin waiting
       // while the run is going) and the end matches on that, not on the
       // current flag.
       if (event.type === 'agent_start') {
-        if (!this.clientTurnInFlight) {
+        if (!this.channel.turnInFlight) {
           this.triggeredRuns.add(session);
-          this.broadcast({ kind: 'turn-started', origin: 'agent' });
+          this.channel.broadcast({ kind: 'turn-started', origin: 'agent' });
         }
       } else if (this.triggeredRuns.has(session)) {
         // While the triggered run is open, its output streams live to
@@ -818,11 +753,11 @@ export class PiChat {
         // follows it.
         if (event.type === 'agent_settled') {
           this.triggeredRuns.delete(session);
-          this.broadcast({ kind: 'turn-ended', origin: 'agent' });
+          this.channel.broadcast({ kind: 'turn-ended', origin: 'agent' });
         } else {
           const mapped = turnChunk(session, event);
           if (mapped) {
-            this.broadcast({ kind: 'agent-chunk', origin: 'agent', chunk: mapped });
+            this.channel.broadcast({ kind: 'agent-chunk', origin: 'agent', chunk: mapped });
           }
         }
       }
@@ -838,52 +773,22 @@ export class PiChat {
    * No polling, no control operations. The browser re-subscribes on chat load
    * and on transport reconnect; cleanup never constructs work.
    */
-  async *observe(
+  observe(
     signal: AbortSignal,
     // Accepted so every client can identify itself on the same seam; the
-    // broadcast fan-out is deliberately not filtered — every subscriber
-    // follows the shared session, and self-originated events are ignored
-    // browser-side.
+    // channel's fan-out is deliberately not filtered by it.
     _clientId: string | null = null,
   ): AsyncIterable<ChatChunk> {
-    const queue = new AsyncQueue<ChatChunk>();
-    const push = (chunk: ChatChunk): void => {
-      queue.push(chunk);
-    };
-    this.observeSubscribers.add(push);
-    const onAbort = (): void => {
-      queue.close();
-    };
-    this.observeClosers.add(onAbort);
-    if (this.disposed) queue.close();
-    // Register before any await, and cover an already-aborted signal: the
-    // generator body may not have started when the caller aborts, and an abort
-    // listener added after the fact never fires.
-    if (signal.aborted) {
-      queue.close();
-    } else {
-      signal.addEventListener('abort', onAbort, { once: true });
-    }
-    try {
+    return this.channel.observe(signal, async () => {
       // Readback of the open session's persisted custom events — a non-
       // constructing peek, so subscribing with no chat never builds one.
       const session = await this.liveSession().catch(() => null);
-      if (session) {
-        // Branch-scoped readback: only the active root→leaf path — abandoned
-        // branch customs must not reintroduce after a branch-scoped open.
-        for (const event of toActiveCustomEvents(
-          session.sessionManager.getEntries(),
-          session.sessionManager.getLeafId(),
-        )) {
-          queue.push(event);
-        }
-      }
-      yield* queue;
-    } finally {
-      this.observeSubscribers.delete(push);
-      this.observeClosers.delete(onAbort);
-      signal.removeEventListener('abort', onAbort);
-    }
+      // Branch-scoped readback: only the active root→leaf path — abandoned
+      // branch customs must not reintroduce after a branch-scoped open.
+      return session
+        ? toActiveCustomEvents(session.sessionManager.getEntries(), session.sessionManager.getLeafId())
+        : [];
+    });
   }
 
   /**
@@ -946,7 +851,7 @@ export class PiChat {
     await this.swapSession(() => SessionManager.create(this.root, this.sessionDir), 'new');
     const session = await this.getSession();
     const info = describeManager(session.sessionManager);
-    this.broadcast({ kind: 'session-changed', origin, session: info });
+    this.channel.broadcast({ kind: 'session-changed', origin, session: info });
     return info;
   }
 
@@ -1104,11 +1009,7 @@ export class PiChat {
   private async installVault(session: AgentSession): Promise<AgentSession> {
     const guard = this.guardFactory
       ? await this.guardFactory()
-      : await VaultGuard.create(
-          (request, signal) => this.approvals.request(request, signal),
-          config.vaultPath,
-          this.root,
-        );
+      : await this.channel.vaultGuard(this.root);
     const previous = session.agent.beforeToolCall;
     session.agent.beforeToolCall = async (context, signal) => {
       const decision = await guard.guard(
@@ -1124,7 +1025,7 @@ export class PiChat {
 
   /** Resume or deny a pending Vault escalation. */
   resolveApproval(requestId: string, approved: boolean): boolean {
-    return this.approvals.resolve(requestId, approved);
+    return this.channel.resolveApproval(requestId, approved);
   }
 
   /**
@@ -1143,19 +1044,16 @@ export class PiChat {
    * aborts the run in progress first.
    */
   async compact(instructions: string | undefined, origin: string | null = null): Promise<void> {
-    if (this.clientTurnInFlight || this.live?.session.isStreaming) {
+    if (this.live?.session.isStreaming) {
       throw new WireCallError('a turn is already running', TURN_IN_PROGRESS);
     }
-    this.clientTurnInFlight = true;
-    this.turnOrigin = origin;
-    this.broadcast({ kind: 'turn-started', origin });
+    const turn = this.channel.beginTurn(origin);
     try {
       const session = await this.getSession();
       if (session.isStreaming) throw new WireCallError('a turn is already running', TURN_IN_PROGRESS);
       await session.compact(instructions);
     } finally {
-      this.clientTurnInFlight = false;
-      this.broadcast({ kind: 'turn-ended', origin });
+      turn.end();
     }
   }
 
@@ -1201,27 +1099,18 @@ export class PiChat {
     // One client turn at a time on the shared session: a second `chat.send`
     // fails fast instead of replacing the running turn's approval channel or
     // switching its model mid-flight. A run pi-crew triggered is not a client
-    // turn — sends wait for it below, as ever.
-    if (this.clientTurnInFlight) {
-      throw new WireCallError('a turn is already running', TURN_IN_PROGRESS);
-    }
-    // A pre-aborted signal must never dispatch a prompt: every dispatched turn
-    // is paid for, and an aborted canary must not spend its one-turn budget.
-    // Checked at entry and between every awaited setup stage; the abort
-    // listener's own registration is re-checked too (an abort listener added
-    // after the fact never fires).
-    if (signal.aborted) return;
-    // Set synchronously, before any await, so no second send can slip in
-    // behind the session build. Cleared in the outer finally.
-    this.clientTurnInFlight = true;
-    this.turnOrigin = origin;
-    this.broadcast({ kind: 'turn-started', origin });
+    // turn — sends wait for it below, as ever. A pre-aborted signal never
+    // dispatches a prompt: an aborted canary must not spend its one-turn
+    // budget. The channel checks both at entry, before any await, so no second
+    // send can slip in behind the session build; the abort is re-checked
+    // between every awaited setup stage and after the abort listener's own
+    // registration (an abort listener added after the fact never fires).
+    const turn = this.channel.beginTurn(origin, signal);
+    if (!turn) return;
     const startedAt = Date.now();
-    const queue = new AsyncQueue<ChatChunk>();
-    this.turnQueue = queue;
+    const queue = turn.stream;
     let unsubscribe: (() => void) | undefined;
     let onAbort: (() => void) | undefined;
-    let emitterInstalled = false;
     try {
       const session = await this.getSession();
       if (signal.aborted) return;
@@ -1245,8 +1134,7 @@ export class PiChat {
         await this.applyTurnOptions(session, opts);
         if (signal.aborted) return;
       } while (session.isStreaming);
-      this.approvals.setEmitter((chunk) => queue.push(chunk));
-      emitterInstalled = true;
+      turn.routeApprovals();
       const promptReadyAt = Date.now();
 
       let firstTokenAt: number | null = null;
@@ -1333,15 +1221,10 @@ export class PiChat {
 
       yield* queue;
     } finally {
-      // Only this turn's own emitter is cleared: a send rejected by the guard
-      // (or aborted while waiting) never installed one, so it must not clear
-      // the running turn's channel.
-      if (emitterInstalled) this.approvals.setEmitter(null);
       unsubscribe?.();
       if (onAbort) signal.removeEventListener('abort', onAbort);
-      this.clientTurnInFlight = false;
-      if (this.turnQueue === queue) this.turnQueue = null;
-      this.broadcast({ kind: 'turn-ended', origin });
+      // Ends only this turn: a send the gate rejected never got one.
+      turn.end();
     }
   }
 }

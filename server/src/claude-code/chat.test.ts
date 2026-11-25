@@ -8,7 +8,7 @@ import type { ChatChunk } from '../../../src/shared/transport/protocol.ts';
 import { FakeClaude, held, MAX_ACCOUNT, type ScriptItem } from '../test/fake-claude-query.ts';
 import { FakeSessions } from '../test/fake-claude-sessions.ts';
 import { turnFixture, type TurnFixture, type TurnName } from '../test/claude-fixtures.ts';
-import type { ToolGuard } from '../pi/pi-chat.ts';
+import type { ToolGuard } from '../chat-engine.ts';
 import { VaultGuard } from '../security/vault.ts';
 import { config } from '../config.ts';
 import { ClaudeCodeChat, type ClaudeCodeChatDeps } from './chat.ts';

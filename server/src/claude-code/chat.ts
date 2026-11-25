@@ -27,15 +27,12 @@ import {
   CLAUDE_CAP_REACHED,
   CLAUDE_LIVE_ELSEWHERE,
   FOLDER_NOT_FOUND,
-  TURN_IN_PROGRESS,
   WireCallError,
 } from '../../../src/shared/transport/errors.ts';
 import { AsyncQueue } from '../util/async-queue.ts';
-import type { ChatTurnOptions, ToolGuard } from '../pi/pi-chat.ts';
-import type { SessionRef } from '../chat-engine.ts';
+import type { ChatTurnOptions, SessionRef, ToolGuard } from '../chat-engine.ts';
+import { SlotChannel } from '../slot-channel.ts';
 import { toTitle } from '../pi/session-transcript.ts';
-import { ApprovalBroker } from '../security/approval-broker.ts';
-import { VaultGuard } from '../security/vault.ts';
 import { claudeChildEnv } from './env.ts';
 import { resolveClaudeBin } from './cli.ts';
 import { messageOf } from '../util/errors.ts';
@@ -119,6 +116,8 @@ export interface ClaudeCodeChatDeps {
   mayStart?: () => boolean;
   /** A slot created fresh: nothing is continued, its first send starts a new conversation. */
   fresh?: boolean;
+  /** The slot's shared protocol (turn gate, observers, identity, approvals); a channel of its own by default. */
+  channel?: SlotChannel;
 }
 
 /** Session id → when an engine closed that session's process. */
@@ -481,18 +480,10 @@ export class ClaudeCodeChat {
   private announce: { origin: string | null } | null = null;
   /** Sessions whose process the engine closed, and when: still listed for a moment, and not another's. */
   private readonly closed: ClosedSessions;
-  /** Listeners of the identity hook, and the session id last reported to them. */
-  private readonly identityListeners = new Set<(ref: SessionRef | null) => void>();
-  private identity: string | null = null;
   /** Bumped by every reset: a start that finishes under an older one is discarded. */
   private epoch = 0;
-  private clientTurnInFlight = false;
-  /** The client whose turn is in flight (null when unclaimed). */
-  private turnOrigin: string | null = null;
-  private readonly approvals = new ApprovalBroker();
-  private readonly observers = new Set<(chunk: ChatChunk) => void>();
-  /** Ends each open observe stream; dispose() calls them all. */
-  private readonly observeClosers = new Set<() => void>();
+  /** The slot's shared protocol: the client-turn gate and its framing, observers, identity reports, approvals. */
+  private readonly channel: SlotChannel;
   private disposed = false;
   /** The models a live process listed; read once, from the first process of any slot sharing the cache. */
   private readonly modelCache: ClaudeModelCache;
@@ -504,13 +495,7 @@ export class ClaudeCodeChat {
     this.closed = deps.closed ?? new Map<string, number>();
     this.modelCache = deps.modelCache ?? { models: null };
     this.commandCache = deps.commandCache ?? { roots: [] };
-    // Every approval also reaches every view of the slot, tagged with whose turn
-    // asked, so any of them can answer (the turn's own stream gets it too).
-    this.approvals.onRequest((chunk) => {
-      if (chunk.kind === 'approval-request') this.broadcast({ ...chunk, origin: this.turnOrigin });
-    });
-    // An answer, from whichever view gave it, settles the card in every view.
-    this.approvals.onResolved((chunk) => this.broadcast(chunk));
+    this.channel = deps.channel ?? new SlotChannel('claude-code');
     this.undecided = deps.fresh !== true;
   }
 
@@ -546,7 +531,7 @@ export class ClaudeCodeChat {
       this.undecided = false;
       // A send that ended before this start did (Esc, a closed tab) has already had its turn's end:
       // nothing else would ever close this process. A send still waiting arms it at its own end.
-      if (!this.clientTurnInFlight) this.armIdle();
+      if (!this.channel.turnInFlight) this.armIdle();
       return session;
     });
     const starting: Promise<Session> = Promise.race([started, cancelled]).finally(() => {
@@ -578,11 +563,7 @@ export class ClaudeCodeChat {
     }
     const guard = await (this.deps.guardFactory
       ? this.deps.guardFactory()
-      : VaultGuard.create(
-          (request, signal) => this.approvals.request(request, signal),
-          this.deps.vaultPath ?? config.vaultPath,
-          root,
-        ));
+      : this.channel.vaultGuard(root, this.deps.vaultPath));
     if (stale()) throw sessionEnded();
     // Resuming a conversation is the one start that can double-drive it: it may have gone live
     // elsewhere since it was armed (decision 12, limit 5), so it is asked again, fresh. A fork
@@ -851,7 +832,7 @@ export class ClaudeCodeChat {
     // The other tabs hear of it when the turn ends: told mid-turn, they would show the chat idle while it streams.
     if (before !== null && before !== session.id) {
       this.announce = { origin: session.turn?.origin ?? null };
-      if (!this.clientTurnInFlight) this.announceNewId();
+      if (!this.channel.turnInFlight) this.announceNewId();
     }
   }
 
@@ -860,7 +841,7 @@ export class ClaudeCodeChat {
     const pending = this.announce;
     this.announce = null;
     const session = this.info();
-    if (pending && session) this.broadcast({ kind: 'session-changed', origin: pending.origin, session });
+    if (pending && session) this.channel.broadcast({ kind: 'session-changed', origin: pending.origin, session });
   }
 
   /**
@@ -927,23 +908,18 @@ export class ClaudeCodeChat {
 
   /** Calls `listener` with the held session each time it changes; returns the unsubscribe. */
   onIdentity(listener: (ref: SessionRef | null) => void): () => void {
-    this.identityListeners.add(listener);
-    return () => this.identityListeners.delete(listener);
+    return this.channel.onIdentity(listener);
   }
 
   /** Tell the identity listeners which session is held, if it is not the one they last heard. */
   private reportIdentity(): void {
-    const id = this.info()?.id ?? null;
-    if (id === this.identity) return;
-    this.identity = id;
-    const ref = id === null ? null : { engine: 'claude-code' as const, id };
-    for (const listener of this.identityListeners) listener(ref);
+    this.channel.reportIdentity(this.info()?.id ?? null);
   }
 
   /** A client turn is live, or the process is still busy with one (a stopped turn draining, one the CLI started). */
   busy(): boolean {
     const session = this.session;
-    return this.clientTurnInFlight || (session !== null && (session.routing !== 'idle' || session.foreign !== null));
+    return this.channel.turnInFlight || (session !== null && (session.routing !== 'idle' || session.foreign !== null));
   }
 
   /** A `claude` process of this engine's is up or starting: what the running-process cap counts. */
@@ -1103,22 +1079,15 @@ export class ClaudeCodeChat {
     origin: string | null = null,
   ): AsyncIterable<ChatChunk> {
     // One client turn at a time, as on pi: a second send fails fast instead of
-    // sharing the running turn's stream.
-    if (this.clientTurnInFlight) {
-      throw new WireCallError('a turn is already running', TURN_IN_PROGRESS);
-    }
-    // A dispatched turn is paid for (quota or API billing): an aborted request
-    // never starts one.
-    if (signal.aborted) return;
-    this.clientTurnInFlight = true;
-    this.turnOrigin = origin;
+    // sharing the running turn's stream. A dispatched turn is paid for (quota
+    // or API billing): an aborted request never starts one.
+    const clientTurn = this.channel.beginTurn(origin, signal);
+    if (!clientTurn) return;
     // A turn is starting: the idle close is off until it ends.
     this.cancelIdle?.();
     this.cancelIdle = null;
-    this.broadcast({ kind: 'turn-started', origin });
-    const queue = new AsyncQueue<ChatChunk>();
+    const queue = clientTurn.stream;
     let onAbort: (() => void) | undefined;
-    let emitterInstalled = false;
     try {
       const want = wanted(opts);
       // A process that was there before this send was not asked about by a start of its own.
@@ -1207,8 +1176,7 @@ export class ClaudeCodeChat {
       signal.addEventListener('abort', onAbort, { once: true });
       // An abort that already happened never fires the listener just added.
       if (signal.aborted) return;
-      this.approvals.setEmitter((chunk) => queue.push(chunk));
-      emitterInstalled = true;
+      clientTurn.routeApprovals();
       // Nothing awaits between here and the push, so an abort cannot interleave.
       session.turn = turn;
       session.title ??= toTitle(text);
@@ -1226,10 +1194,8 @@ export class ClaudeCodeChat {
       });
       yield* queue;
     } finally {
-      if (emitterInstalled) this.approvals.setEmitter(null);
       if (onAbort) signal.removeEventListener('abort', onAbort);
-      this.clientTurnInFlight = false;
-      this.broadcast({ kind: 'turn-ended', origin });
+      clientTurn.end();
       this.announceNewId();
       this.armIdle();
     }
@@ -1267,7 +1233,7 @@ export class ClaudeCodeChat {
    */
   private quiet(session: Session): boolean {
     return (
-      !this.clientTurnInFlight &&
+      !this.channel.turnInFlight &&
       session.routing === 'idle' &&
       session.foreign === null &&
       (session.turn === null || session.turn.done)
@@ -1294,7 +1260,7 @@ export class ClaudeCodeChat {
 
   /** Resume or deny a pending Vault escalation. */
   resolveApproval(requestId: string, approved: boolean): boolean {
-    return this.approvals.resolve(requestId, approved);
+    return this.channel.resolveApproval(requestId, approved);
   }
 
   /**
@@ -1303,26 +1269,8 @@ export class ClaudeCodeChat {
    * `agent-chunk`: Claude Code has no extension that starts turns on its own, and
    * FunkyOctopus never starts one (decision 12, limit 2).
    */
-  async *observe(signal: AbortSignal, _clientId: string | null = null): AsyncIterable<ChatChunk> {
-    const queue = new AsyncQueue<ChatChunk>();
-    const push = (chunk: ChatChunk): void => queue.push(chunk);
-    this.observers.add(push);
-    const onAbort = (): void => queue.close();
-    this.observeClosers.add(onAbort);
-    // An abort that already happened never fires a listener added after it.
-    if (signal.aborted || this.disposed) queue.close();
-    else signal.addEventListener('abort', onAbort, { once: true });
-    try {
-      yield* queue;
-    } finally {
-      this.observers.delete(push);
-      this.observeClosers.delete(onAbort);
-      signal.removeEventListener('abort', onAbort);
-    }
-  }
-
-  private broadcast(chunk: ChatChunk): void {
-    for (const push of this.observers) push(chunk);
+  observe(signal: AbortSignal, _clientId: string | null = null): AsyncIterable<ChatChunk> {
+    return this.channel.observe(signal);
   }
 
   /**
@@ -1374,7 +1322,7 @@ export class ClaudeCodeChat {
     this.convo = latest ? { ...latest.convo } : null;
     this.notes = [];
     this.reportIdentity();
-    this.broadcast({ kind: 'session-changed', origin, session: this.info() });
+    this.channel.broadcast({ kind: 'session-changed', origin, session: this.info() });
     return latest ? toMessages(latest.stored) : [];
   }
 
@@ -1410,7 +1358,7 @@ export class ClaudeCodeChat {
     this.convo = null;
     this.notes = [];
     this.reportIdentity();
-    this.broadcast({ kind: 'session-changed', origin, session: null });
+    this.channel.broadcast({ kind: 'session-changed', origin, session: null });
     return Promise.resolve(null);
   }
 
@@ -1450,7 +1398,7 @@ export class ClaudeCodeChat {
     this.convo = elsewhere ? { ...convo, fork: true } : convo;
     this.notes = elsewhere ? [forkNotice(elsewhere)] : [];
     this.reportIdentity();
-    this.broadcast({ kind: 'session-changed', origin, session: this.info() });
+    this.channel.broadcast({ kind: 'session-changed', origin, session: this.info() });
     return this.withNotes(toMessages(stored));
   }
 
@@ -1517,7 +1465,7 @@ export class ClaudeCodeChat {
     // The chat is gone: every view of it stops following it, and a turn still
     // running (or still waiting for its process) ends with that reason.
     this.disposed = true;
-    for (const close of this.observeClosers) close();
+    this.channel.dispose();
     const closed = new WireCallError('this chat was closed while the turn ran', CHAT_CLOSED);
     this.cancelStart?.(closed);
     this.reset(closed);

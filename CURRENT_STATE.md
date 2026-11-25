@@ -67,7 +67,10 @@ registration; inbound frames and `fo call` are runtime-validated.
   state dir (`${XDG_STATE_HOME:-~/.local/state}/funkyoctopus/upkeep/<hash>/`,
   `server/src/upkeep/state-path.ts`), guarded by a pid lock so one sidecar
   owns a state dir. Restore after a restart only arms a slot; it never starts
-  a turn. Engine contract: `server/src/chat-engine.ts`.
+  a turn. Engine contract: `server/src/chat-engine.ts`; both engines speak
+  the slot protocol (turn gate and framing, observe fan-out, identity
+  reports, the approval bridge) through one `SlotChannel`
+  (`server/src/slot-channel.ts`).
 - **pi engine** (`server/src/pi/`) — one `PiChat` per pi slot owns one live
   `AgentSession`. Sessions are pi `SessionManager` JSONL files under
   `~/.pi/agent/sessions/<encoded-cwd>/`, unencrypted on purpose, where pi's

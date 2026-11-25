@@ -89,39 +89,15 @@ one commit (T5.6, 2026-11-23). What remains is under Later.
 
 **Evidence:** a whole-codebase architecture review on 2026-11-25 (`main` @
 `31dd0ff`) found six places where a shallow or duplicated module could be
-replaced by one deep module. T6.1 is confirmed, and work on it has started.
-T6.3–T6.6 are candidates: each is explored with the owner first,
-and is either given acceptance criteria or dropped.
+replaced by one deep module. T6.1 and T6.2 landed on 2026-11-25.
+T6.3–T6.6 are candidates: each is explored with the owner first, and is
+either given acceptance criteria or dropped.
 
 Rules for every slice:
 - Behaviour-preserving unless a bug is reproduced first with a regression test.
 - Tests go through the new module's interface, not its internals.
 - No decision in force changes. Any slice touching a file that
   `tools/pi-upkeep` imports also runs `verify:tools`.
-
-### T6.1 Slot channel shared by both chat engines
-
-**Evidence:** `PiChat` and `ClaudeCodeChat` each have their own copy of the
-shared-slot protocol: the turn gate (`clientTurnInFlight`,
-`TURN_IN_PROGRESS`), turn-origin tagging, observer fan-out,
-`reportIdentity`, and their own `ApprovalBroker` and `VaultGuard` wiring
-(`server/src/pi/pi-chat.ts:311,344,411-416,454,841-896,1205-1218`;
-`server/src/claude-code/chat.ts:489-492,581,935,1107-1118,1306-1326`).
-`server/src/test/fake-chat-engine.ts` is a third copy. The engine contract
-leaks:
-- `chat-engine.ts:9` imports `ChatTurnOptions` from `pi/pi-chat.ts`.
-- `chat-registry.ts:350` checks `kind === 'pi'`.
-- Tests cast into the private `approvals` field.
-
-**Acceptance:**
-- One module owns the turn gate and origin, observe fan-out, identity
-  reports and the approval bridge. Both engines and the fake use it; none
-  re-implement it.
-- `chat-engine.ts` no longer imports from `pi/`.
-- The channel's ordering, busy-gate and dispose behaviour is tested once,
-  through its interface.
-- No test casts into an engine's private fields for approvals.
-- `verify` and `verify:tools` pass.
 
 ### T6.3 Tab identity from the server's slot record (explore)
 

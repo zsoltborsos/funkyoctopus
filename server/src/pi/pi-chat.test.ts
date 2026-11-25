@@ -12,6 +12,7 @@ import { config } from '../config.ts';
 import { FOLDER_NOT_FOUND, wireErrorCode } from '../../../src/shared/transport/errors.ts';
 import type { ProjectPaths } from '../projects/registry.ts';
 import { PiChat, type PiChatHistorySources } from './pi-chat.ts';
+import { SlotChannel } from '../slot-channel.ts';
 import type { ModelCatalog } from './model-catalog.ts';
 
 /** Just enough SessionManager for the transcript/identity reads PiChat makes. */
@@ -500,10 +501,6 @@ describe('PiChat turn guard', () => {
       catalogWith(vi.fn(() => Promise.resolve({ provider: 'x', id: 'grok' }))),
       () => new Promise<AgentSession>((resolve) => (releaseSession = resolve)),
     );
-    const approvals = (
-      chat as unknown as { approvals: { setEmitter: ReturnType<typeof vi.fn> } }
-    ).approvals;
-    const setEmitter = vi.spyOn(approvals, 'setEmitter');
 
     const first: ChatChunk[] = [];
     const drained = (async () => {
@@ -521,20 +518,17 @@ describe('PiChat turn guard', () => {
       message: 'a turn is already running',
       code: 'turn_in_progress',
     });
-    // The rejected send never touched the running turn's approval channel.
-    expect(setEmitter).not.toHaveBeenCalled();
-    // …nor resolved a model for its own options.
+    // The rejected send resolved no model for its own options. (That a
+    // rejected turn leaves the running one's approvals alone is the slot
+    // channel's, tested there.)
     expect(second[Symbol.asyncIterator]()).toBeDefined();
     expect(releaseSession).toBeDefined();
 
     releaseSession(session as unknown as AgentSession);
     await drained;
 
-    // The first turn completed normally: its own emitter install and the final
-    // cleanup, nothing more.
-    const calls = setEmitter.mock.calls.map((call) => call[0] !== null);
-    expect(calls).toEqual([true, false]);
-    // The rejected send's options were never applied to the live session.
+    // The first turn completed normally. The rejected send's options were
+    // never applied to the live session.
     expect(session.setModel).not.toHaveBeenCalled();
     expect(session.setThinkingLevel).not.toHaveBeenCalled();
     expect(first.length).toBeGreaterThan(0);
@@ -566,20 +560,22 @@ describe('PiChat turn guard', () => {
       session.emit({ type: 'agent_settled' } as never);
     });
     const resolve = vi.fn((provider: string, id: string) => Promise.resolve({ provider, id }));
-    const chat: PiChat = new PiChat(
+    const channel = new SlotChannel('pi');
+    const chat = new PiChat(
       catalogWith(resolve),
       () => Promise.resolve(session as unknown as AgentSession),
-      // A Vault guard that escalates every call through PiChat's own broker.
+      // A Vault guard that escalates every call through the slot's channel.
       () =>
         Promise.resolve({
           guard: async (callId: string, tool: string, args: unknown, signal?: AbortSignal) => {
-            const broker = (chat as unknown as {
-              approvals: { request: (r: unknown, s?: AbortSignal) => Promise<boolean> };
-            }).approvals;
-            const approved = await broker.request({ callId, tool, target: '/vault', args }, signal);
+            const approved = await channel.requestApproval({ callId, tool, target: '/vault', args }, signal);
             return approved ? undefined : { block: true as const, reason: 'denied' };
           },
         }),
+      undefined,
+      undefined,
+      undefined,
+      { channel },
     );
 
     const first: ChatChunk[] = [];
@@ -892,11 +888,20 @@ describe('PiChat send during an extension-triggered run', () => {
   const streamingChat = async () => {
     const sessions: ScriptedSession[] = [];
     const resolve = vi.fn(() => Promise.resolve({ provider: 'x', id: 'grok' }));
-    const chat = new PiChat({ resolve } as unknown as ModelCatalog, () => {
-      const session = new ScriptedSession();
-      sessions.push(session);
-      return Promise.resolve(session as unknown as AgentSession);
-    });
+    const channel = new SlotChannel('pi');
+    const chat = new PiChat(
+      { resolve } as unknown as ModelCatalog,
+      () => {
+        const session = new ScriptedSession();
+        sessions.push(session);
+        return Promise.resolve(session as unknown as AgentSession);
+      },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { channel },
+    );
     for await (const chunk of chat.send('first', new AbortController().signal)) void chunk;
     const session = sessions[0]!;
     // The warm-up turn already ran its own setup; only a new send's behaviour
@@ -904,11 +909,6 @@ describe('PiChat send during an extension-triggered run', () => {
     resolve.mockClear();
     session.setModel.mockClear();
     session.setThinkingLevel.mockClear();
-    const approvals = (
-      chat as unknown as { approvals: { setEmitter: ReturnType<typeof vi.fn> } }
-    ).approvals;
-    const setEmitter = vi.spyOn(approvals, 'setEmitter');
-    setEmitter.mockClear();
     session.isStreaming = true;
     let finishRun!: () => void;
     session.waitForIdle.mockImplementation(
@@ -920,11 +920,20 @@ describe('PiChat send during an extension-triggered run', () => {
           };
         }),
     );
-    return { chat, session, finishRun: () => finishRun(), resolve, setEmitter };
+    return { chat, channel, session, finishRun: () => finishRun(), resolve };
   };
 
   it('waits for the running turn to end before prompting', async () => {
-    const { chat, session, finishRun, resolve, setEmitter } = await streamingChat();
+    const { chat, channel, session, finishRun, resolve } = await streamingChat();
+    const escalate = (callId: string, signal: AbortSignal): void =>
+      void channel.requestApproval({ callId, tool: 'read', target: '/vault', args: {} }, signal);
+    const pending = new AbortController();
+    // This turn's own run escalates a call as soon as it is prompted.
+    const run = session.prompt.getMockImplementation()!;
+    session.prompt.mockImplementationOnce(() => {
+      escalate('own-call', pending.signal);
+      return run();
+    });
 
     const chunks: ChatChunk[] = [];
     const drained = (async () => {
@@ -945,17 +954,21 @@ describe('PiChat send during an extension-triggered run', () => {
     expect(resolve).not.toHaveBeenCalled();
     expect(session.setModel).not.toHaveBeenCalled();
     expect(session.setThinkingLevel).not.toHaveBeenCalled();
-    expect(setEmitter).not.toHaveBeenCalled();
+    // An escalation of the run being waited out is not routed to this send.
+    escalate('crew-call', pending.signal);
 
     finishRun();
     await drained;
+    pending.abort();
 
-    // Only after the wait do the turn options and the approval emitter bind —
+    // Only after the wait do the turn options and the approval routing bind —
     // to this turn, not to the run it waited out.
     expect(resolve).toHaveBeenCalledWith('x', 'grok');
     expect(session.setModel).toHaveBeenCalled();
     expect(session.setThinkingLevel).toHaveBeenCalledWith('high');
-    expect(setEmitter.mock.calls.map((call) => call[0] !== null)).toEqual([true, false]);
+    expect(chunks.flatMap((chunk) => (chunk.kind === 'approval-request' ? [chunk.callId] : []))).toEqual([
+      'own-call',
+    ]);
     expect(session.prompt).toHaveBeenCalledTimes(2);
     expect(session.prompt).toHaveBeenLastCalledWith('crew_done please');
     expect(chunks.some((chunk) => chunk.kind === 'tool-call')).toBe(true);

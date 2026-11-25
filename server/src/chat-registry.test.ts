@@ -9,7 +9,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionManager, type AgentSession } from '@earendil-works/pi-coding-agent';
 import { wireErrorCode } from '../../src/shared/transport/errors.ts';
-import type { EngineKind } from './chat-engine.ts';
+import type { ChatEngine, EngineKind } from './chat-engine.ts';
+import { SlotChannel } from './slot-channel.ts';
 import { FakeEngine } from './test/fake-chat-engine.ts';
 import { ChatRegistry, MAIN, type EngineFactory, type SlotEvent } from './chat-registry.ts';
 import type { ModelCatalog } from './pi/model-catalog.ts';
@@ -449,24 +450,27 @@ describe('ChatRegistry approvals', () => {
 });
 
 describe('ChatRegistry approvals across real pi slots', () => {
-  /** A PiChat whose broker the test drives as its Vault guard would. */
-  const piWithBroker: EngineFactory = (ctx) =>
-    new PiChat(
+  /** Each PiChat's channel, which the test drives as its Vault guard would. */
+  const channels = new Map<ChatEngine, SlotChannel>();
+  const piWithBroker: EngineFactory = (ctx) => {
+    const channel = new SlotChannel('pi');
+    const chat = new PiChat(
       {} as ModelCatalog,
       undefined,
       undefined,
       undefined,
       undefined,
       { projectPaths: () => Promise.resolve([]), recentSessions: () => Promise.resolve([]) },
-      { crew: ctx.crew, claim: ctx.claim },
+      { crew: ctx.crew, claim: ctx.claim, channel },
     );
-  const ask = (chat: unknown, callId: string): Promise<boolean> =>
-    (chat as { approvals: { request: (r: unknown) => Promise<boolean> } }).approvals.request({
-      callId,
-      tool: 'read',
-      target: '/x',
-      args: {},
-    });
+    channels.set(chat, channel);
+    return chat;
+  };
+  const ask = (chat: ChatEngine, callId: string): Promise<boolean> => {
+    const channel = channels.get(chat);
+    if (!channel) throw new Error('not a slot this test built');
+    return channel.requestApproval({ callId, tool: 'read', target: '/x', args: {} });
+  };
 
   it('answers only the slot whose request it is, when two slots wait on the same tool-call id', async () => {
     const registry = new ChatRegistry({

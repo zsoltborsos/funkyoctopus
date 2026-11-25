@@ -3,12 +3,42 @@ import type {
   SessionRef,
   ChatChunk,
   ChatCommandsResult,
+  ChatImageAttachment,
   ChatSessionInfo,
   ChatTimelineItem,
 } from '../../src/shared/transport/protocol.ts';
-import type { ChatTurnOptions } from './pi/pi-chat.ts';
 
 export type { EngineKind, SessionRef } from '../../src/shared/transport/protocol.ts';
+
+/** Optional per-turn model + effort override, carried from the composer. */
+export interface ChatTurnOptions {
+  provider?: string;
+  model?: string;
+  effort?: string;
+  /**
+   * Images pasted or dropped into the composer. Deliberately not part of
+   * pi's `applyTurnOptions`: they belong to the one dispatched turn, not to
+   * session state that outlives it.
+   */
+  images?: ChatImageAttachment[];
+}
+
+/**
+ * The guard surface an engine installs on every session before its first turn.
+ *
+ * Production binds VaultGuard (`SlotChannel.vaultGuard`); the promotion live
+ * canary binds its own deny-all guard so no tool ever executes. Structural on
+ * purpose: a guard factory must not be forced to construct a VaultGuard it
+ * does not need.
+ */
+export interface ToolGuard {
+  guard(
+    callId: string,
+    tool: string,
+    args: unknown,
+    signal?: AbortSignal,
+  ): Promise<{ block: true; reason: string } | undefined>;
+}
 
 /**
  * What the chat seam and the slot registry (`chat-registry.ts`) use of a chat

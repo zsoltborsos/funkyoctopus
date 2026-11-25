@@ -1,6 +1,6 @@
 import type { ChatChunk } from '../../../src/shared/transport/protocol.ts';
 import { ClaudeCodeChat, type ClaudeCodeChatDeps } from '../claude-code/chat.ts';
-import type { ToolGuard } from '../pi/pi-chat.ts';
+import type { ToolGuard } from '../chat-engine.ts';
 import { FakeClaude, MAX_ACCOUNT, type ScriptItem } from './fake-claude-query.ts';
 import { FakeSessions } from './fake-claude-sessions.ts';
 import { turnFixture, type TurnName } from './claude-fixtures.ts';

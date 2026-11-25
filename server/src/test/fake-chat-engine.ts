@@ -9,12 +9,13 @@ import type {
 } from '../../../src/shared/transport/protocol.ts';
 import type { ChatEngine } from '../chat-engine.ts';
 import type { SlotContext } from '../chat-registry.ts';
-import { AsyncQueue } from '../util/async-queue.ts';
+import { SlotChannel } from '../slot-channel.ts';
 
 /**
  * An engine that does nothing but what the registry and the seams read, set by
  * hand: what it holds, whether it is busy or running, its pending approvals,
- * and what it broadcasts to observers.
+ * and what it broadcasts to observers. Observers and identity reports go
+ * through a real `SlotChannel`, as the real engines' do.
  */
 export class FakeEngine implements ChatEngine {
   busyNow = false;
@@ -41,25 +42,25 @@ export class FakeEngine implements ChatEngine {
   /** What a `send` yields. */
   sendChunks: ChatChunk[] = [{ kind: 'text', delta: 'ok' }];
   readonly sent: { text: string; origin: string | null }[] = [];
+  readonly channel: SlotChannel;
   private held: SessionRef | null = null;
-  private readonly listeners = new Set<(ref: SessionRef | null) => void>();
-  private readonly observers = new Set<AsyncQueue<ChatChunk>>();
 
   constructor(
     readonly kind: EngineKind,
     readonly ctx: SlotContext,
   ) {
     this.root = ctx.root;
+    this.channel = new SlotChannel(kind);
   }
 
   hold(id: string | null): void {
     this.held = id === null ? null : { engine: this.kind, id };
-    for (const listener of this.listeners) listener(this.held);
+    this.channel.reportIdentity(id);
   }
 
   /** Push a chunk to every observer, as an engine's broadcast does. */
   broadcast(chunk: ChatChunk): void {
-    for (const queue of this.observers) queue.push(chunk);
+    this.channel.broadcast(chunk);
   }
 
   info(): ChatSessionInfo | null {
@@ -96,13 +97,12 @@ export class FakeEngine implements ChatEngine {
     return true;
   }
   onIdentity(listener: (ref: SessionRef | null) => void): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    return this.channel.onIdentity(listener);
   }
   dispose(): Promise<void> {
     this.disposed += 1;
     this.hold(null);
-    for (const queue of this.observers) queue.close();
+    this.channel.dispose();
     return this.disposeError ? Promise.reject(this.disposeError) : Promise.resolve();
   }
   async *send(text: string, _signal: AbortSignal, _opts?: unknown, origin: string | null = null): AsyncIterable<ChatChunk> {
@@ -110,18 +110,8 @@ export class FakeEngine implements ChatEngine {
     await Promise.resolve();
     yield* this.sendChunks;
   }
-  async *observe(signal: AbortSignal): AsyncIterable<ChatChunk> {
-    const queue = new AsyncQueue<ChatChunk>();
-    this.observers.add(queue);
-    const stop = (): void => queue.close();
-    if (signal.aborted) queue.close();
-    else signal.addEventListener('abort', stop, { once: true });
-    try {
-      yield* queue;
-    } finally {
-      this.observers.delete(queue);
-      signal.removeEventListener('abort', stop);
-    }
+  observe(signal: AbortSignal): AsyncIterable<ChatChunk> {
+    return this.channel.observe(signal);
   }
   setRoot(): Promise<ChatTimelineItem[]> {
     return Promise.resolve([]);
@@ -156,7 +146,7 @@ export class FakeEngine implements ChatEngine {
     return Promise.resolve([]);
   }
   resolveApproval(requestId: string, approved: boolean): boolean {
-    if (!this.pendingApprovals.delete(requestId)) return false;
+    if (!this.pendingApprovals.delete(requestId)) return this.channel.resolveApproval(requestId, approved);
     this.resolved.push({ requestId, approved });
     return true;
   }

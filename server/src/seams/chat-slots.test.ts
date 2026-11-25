@@ -19,6 +19,7 @@ import type { EngineKind } from '../chat-engine.ts';
 import { FoClient } from '../cli/fo-client.ts';
 import type { ModelCatalog } from '../pi/model-catalog.ts';
 import { PiChat } from '../pi/pi-chat.ts';
+import { SlotChannel } from '../slot-channel.ts';
 import { FakeEngine } from '../test/fake-chat-engine.ts';
 import { MethodRegistry } from '../transport/registry.ts';
 import { registerChatSeam } from './chat.ts';
@@ -453,6 +454,7 @@ describe('chat wire over one socket, with real pi slots', () => {
   it('lets a second client answer the approval a first client’s turn is waiting on', async () => {
     let built: PiChat | null = null;
     const realPi: EngineFactory = (ctx) => {
+      const channel = new SlotChannel('pi');
       const chat: PiChat = new PiChat(
         {} as ModelCatalog,
         () => {
@@ -473,19 +475,15 @@ describe('chat wire over one socket, with real pi slots', () => {
         },
         () =>
           Promise.resolve({
-            guard: async (callId: string, tool: string, args: unknown, signal?: AbortSignal) => {
-              const broker = (chat as unknown as {
-                approvals: { request: (r: unknown, s?: AbortSignal) => Promise<boolean> };
-              }).approvals;
-              return (await broker.request({ callId, tool, target: '/srv/prod', args }, signal))
+            guard: async (callId: string, tool: string, args: unknown, signal?: AbortSignal) =>
+              (await channel.requestApproval({ callId, tool, target: '/srv/prod', args }, signal))
                 ? undefined
-                : { block: true as const, reason: 'denied' };
-            },
+                : { block: true as const, reason: 'denied' },
           }),
         undefined,
         undefined,
         { projectPaths: () => Promise.resolve([]), recentSessions: () => Promise.resolve([]) },
-        { crew: ctx.crew, claim: ctx.claim },
+        { crew: ctx.crew, claim: ctx.claim, channel },
       );
       built = chat;
       return chat;

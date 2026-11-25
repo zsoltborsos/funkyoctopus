@@ -17,6 +17,7 @@ import type { ChatChunk } from '../../../src/shared/transport/protocol.ts';
 import type { SessionRef } from '../chat-engine.ts';
 import type { ModelCatalog } from './model-catalog.ts';
 import { PiChat, type PiChatHistorySources, type PiChatSlotOptions } from './pi-chat.ts';
+import { SlotChannel } from '../slot-channel.ts';
 import { RawSessionHost } from './session-host.ts';
 
 const hermeticSources: PiChatHistorySources = {
@@ -660,22 +661,21 @@ describe('PiChat subagents left running', () => {
 describe('PiChat approvals on the observe stream', () => {
   it('broadcasts an approval to every view of the slot, tagged with the asking client, as well as into the turn', async () => {
     const built: SlotSession[] = [];
-    const chat: PiChat = new PiChat(
+    const channel = new SlotChannel('pi');
+    const chat = new PiChat(
       {} as ModelCatalog,
       scripted(built),
       () =>
         Promise.resolve({
           guard: async (callId: string, tool: string, args: unknown, signal?: AbortSignal) => {
-            const broker = (chat as unknown as {
-              approvals: { request: (r: unknown, s?: AbortSignal) => Promise<boolean> };
-            }).approvals;
-            const approved = await broker.request({ callId, tool, target: '/vault', args }, signal);
+            const approved = await channel.requestApproval({ callId, tool, target: '/vault', args }, signal);
             return approved ? undefined : { block: true as const, reason: 'denied' };
           },
         }),
       undefined,
       undefined,
       hermeticSources,
+      { channel },
     );
     const observed: ChatChunk[] = [];
     const watching = new AbortController();
