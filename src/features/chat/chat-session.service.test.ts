@@ -615,6 +615,29 @@ describe('ChatSession shared-session following', () => {
     expect(orchestrator.send.mock.calls[1]?.[0]).toBe('after mine');
   });
 
+  it('stays busy after cancelling its own turn while another client’s turn is still open', async () => {
+    const orchestrator = fakeOrchestrator();
+    orchestrator.transcript.mockResolvedValue(transcript);
+    const session = new ChatSession(orchestrator as unknown as ChatOrchestrator, undefined, 'tab-1');
+    const observer = orchestrator.observeHandlers[0]!;
+
+    // The local send is parked behind a pi-crew run; STOP aborts only this tab's turn.
+    session.send('local turn');
+    observer.onChunk({ kind: 'turn-started', origin: 'agent' });
+    await settle();
+    session.cancel();
+
+    expect(session.getSnapshot().busy).toBe(true);
+    expect(session.getSnapshot().turnNotice).toBe('another client is running a turn');
+    session.send('typed after stop');
+    expect(orchestrator.send).toHaveBeenCalledOnce();
+
+    observer.onChunk({ kind: 'turn-ended', origin: 'agent' });
+    await vi.waitFor(() => expect(orchestrator.send).toHaveBeenCalledTimes(2));
+    expect(orchestrator.send.mock.calls[1]?.[0]).toBe('typed after stop');
+    expect(session.getSnapshot().turnNotice).toBeNull();
+  });
+
   it('forgets a foreign turn whose end was missed across a reconnect', async () => {
     const transport = fakeTransport('open');
     const orchestrator = fakeOrchestrator();

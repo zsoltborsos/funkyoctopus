@@ -89,8 +89,8 @@ one commit (T5.6, 2026-11-23). What remains is under Later.
 
 **Evidence:** a whole-codebase architecture review on 2026-11-25 (`main` @
 `31dd0ff`) found six places where a shallow or duplicated module could be
-replaced by one deep module. T6.1 and T6.2 are confirmed, and work on them
-has started. T6.3–T6.6 are candidates: each is explored with the owner first,
+replaced by one deep module. T6.1 is confirmed, and work on it has started.
+T6.3–T6.6 are candidates: each is explored with the owner first,
 and is either given acceptance criteria or dropped.
 
 Rules for every slice:
@@ -122,26 +122,6 @@ leaks:
   through its interface.
 - No test casts into an engine's private fields for approvals.
 - `verify` and `verify:tools` pass.
-
-### T6.2 ChatSession turn-state reducer
-
-**Evidence:**
-- `src/features/chat/chat-session.service.ts` tracks the turn lifecycle in 8
-  separate fields.
-- It stores `busy` rather than deriving it, writing it at 10 sites with
-  different formulas (lines 319–937).
-- The `onDone` and `onError` tails duplicate each other.
-- `cancel()` (line 498) sets `busy: false` without checking `foreignTurns`,
-  a suspected bug.
-
-**Acceptance:**
-- A pure reducer, `(state, event) → state + effects`, owns the local,
-  foreign, compaction and cancel lifecycle and the queue (decision 10).
-- `busy` and `turnNotice` are derived from the reducer's state in one place.
-- `ChatSession` keeps only the wiring to transport, timers and reloads.
-- A test that sequences events shows whether the `cancel()` case is a bug,
-  and fixes it if so.
-- `verify` passes.
 
 ### T6.3 Tab identity from the server's slot record (explore)
 

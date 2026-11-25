@@ -24,22 +24,21 @@ import {
   type LiveCrewAgent,
   type PendingControlCalls,
 } from './crew-live.ts';
+import {
+  IDLE_TURN,
+  reduceTurn,
+  turnView,
+  type QueuedMessage,
+  type TurnEvent,
+  type TurnState,
+} from './turn-state.ts';
+
+export type { QueuedMessage } from './turn-state.ts';
 
 /** The tiny transport surface the observation stream re-subscription needs. */
 export interface ConnectionStateSource {
   getState(): string;
   subscribe(listener: () => void): () => void;
-}
-
-/** A message typed while a turn was streaming, waiting for its own turn. */
-export interface QueuedMessage {
-  id: string;
-  /** Already-trimmed message text. */
-  text: string;
-  /** Model/effort captured when the message was typed, not when it is sent. */
-  opts?: ChatTurnOptions;
-  /** Images attached when the message was typed; travel with it. */
-  images?: ChatImageAttachment[];
 }
 
 export type ChatLiveActivity =
@@ -105,11 +104,6 @@ const EMPTY: ChatSessionSnapshot = {
   refused: false,
 };
 
-/** Shown while another client's (or pi-crew's own) turn holds the shared session. */
-const TURN_NOTICE = 'another client is running a turn';
-/** Shown while this tab's `/compact` runs: the sidecar call has no way to stop it. */
-const COMPACT_NOTICE = 'compacting the conversation… (it cannot be stopped from here)';
-
 let seq = 0;
 const nextId = (): string => {
   seq += 1;
@@ -162,21 +156,19 @@ export class ChatSession {
   private readonly clientId: string;
   /** Serialize async transcript reloads in observation-event order. */
   private observationWork: Promise<void> = Promise.resolve();
-  /** True from an optimistic local send until its stream ends or errors. */
-  private localTurnInFlight = false;
-  /** This tab's `/compact` is running: it holds the chat as a turn does, but cannot be cancelled. */
-  private compacting = false;
   /**
-   * Origins (other clients, or `'agent'` for pi-crew's own runs) whose turn is
-   * open on the shared session. Busy is a local send in flight OR this set
-   * non-empty; the queue drains only when neither holds.
+   * Who holds the chat and what is queued behind it. The snapshot's `busy`,
+   * `turnNotice` and `queued` are derived from it on every `set`.
    */
-  private readonly foreignTurns = new Set<string | null>();
-  /** A foreign turn ended while a local send was still waiting/running. */
-  private foreignTranscriptReloadPending = false;
+  private turn: TurnState = IDLE_TURN;
   /** Rejects the one caller awaiting this tab's current turn, if there is one. */
   private awaitedTurnReject: ((error: Error) => void) | null = null;
-  /** Advances as soon as a foreign turn-ended event reaches this tab. */
+  /**
+   * Advances as soon as a foreign turn-ended event reaches this tab, ahead of
+   * the serialized work that follows it. A send turned away by
+   * `turn_in_progress` compares it to tell whether the winner's end has
+   * already arrived on the wire.
+   */
   private foreignTurnEndedEpoch = 0;
   /**
    * The temporary live assistant message for the currently observed agent
@@ -266,7 +258,7 @@ export class ChatSession {
         ...(opts ? { opts } : {}),
         ...(images.length > 0 ? { images } : {}),
       };
-      this.set({ ...this.snapshot, queued: [...this.snapshot.queued, message] });
+      this.dispatch({ type: 'enqueue', message });
       return;
     }
     this.startTurn(text, opts, images);
@@ -298,15 +290,28 @@ export class ChatSession {
     });
   }
 
-  /** Start a turn for already-trimmed text. Shared by `send` and queue drain. */
+  /** Start a turn for already-trimmed text, on a free chat. */
   private startTurn(
     text: string,
     opts?: ChatTurnOptions,
     images: ChatImageAttachment[] = [],
     completion?: TurnCompletion,
   ): void {
+    this.dispatch({ type: 'local-started' });
+    this.openTurn(text, opts, images, completion);
+  }
+
+  /**
+   * Show the turn's optimistic pair and stream it. The turn state already
+   * counts it as this tab's: `startTurn`, or a queue drain, said so.
+   */
+  private openTurn(
+    text: string,
+    opts?: ChatTurnOptions,
+    images: ChatImageAttachment[] = [],
+    completion?: TurnCompletion,
+  ): void {
     const foreignTurnEndedAtStart = this.foreignTurnEndedEpoch;
-    this.localTurnInFlight = true;
     const userId = nextId();
     const assistantId = nextId();
     const now = Date.now();
@@ -316,7 +321,6 @@ export class ChatSession {
     ];
     this.set({
       ...this.snapshot,
-      busy: true,
       refused: false,
       messages: [
         ...this.snapshot.messages,
@@ -325,16 +329,7 @@ export class ChatSession {
       ],
     });
 
-    const patch = (fn: (m: ChatMessage) => ChatMessage): void => {
-      this.set({
-        ...this.snapshot,
-        messages: this.snapshot.messages.map((item) =>
-          item.id === assistantId && !isChatEventItem(item) && !isCrewAuditItem(item)
-            ? fn(item)
-            : item,
-        ),
-      });
-    };
+    const patch = (fn: (m: ChatMessage) => ChatMessage): void => this.updateMessage(assistantId, fn);
     const finish = (): void => {
       this.cancelStream = null;
     };
@@ -372,7 +367,6 @@ export class ChatSession {
           patch((message) => reduceChatChunk(message, chunk));
         },
         onDone: () => {
-          this.localTurnInFlight = false;
           this.emitActivity({ kind: 'turn-ended', at: Date.now() });
           patch((m) => ({ ...m, streaming: false }));
           const completed = this.snapshot.messages.find(
@@ -384,24 +378,18 @@ export class ChatSession {
           // The parent turn ended: unbound provisional rows that never got a
           // result die with it; bound rows survive (async subagent work).
           this.pendingControl.clear();
-          const reloadPending = this.foreignTranscriptReloadPending;
-          const foreignOpen = this.foreignTurns.size > 0;
-          this.set({
-            ...this.snapshot,
-            busy: reloadPending || foreignOpen,
-            turnNotice: foreignOpen ? TURN_NOTICE : null,
-            activeCrew: dropUnboundProvisional(this.snapshot.activeCrew),
-          });
+          // Before the dispatch: a drained message opens a stream of its own.
           finish();
-          if (reloadPending) void this.reloadAfterForeignTurn();
-          else if (!foreignOpen) this.drainQueue();
+          this.dispatch(
+            { type: 'local-ended' },
+            { activeCrew: dropUnboundProvisional(this.snapshot.activeCrew) },
+          );
           // A turn is something the cockpit did to the session: its first
           // message titles it and its mtime moved. Best effort; the bar simply
           // keeps the previous title if this fails.
           void this.refresh().catch(() => undefined);
         },
         onError: (message, code) => {
-          this.localTurnInFlight = false;
           if (code === 'turn_in_progress') {
             // Another client's turn won the shared session: drop this
             // attempt's optimistic pair. Composer sends stay queued at the
@@ -409,31 +397,27 @@ export class ChatSession {
             // leaving a detached instruction that could run later. If the
             // foreign end was already observed, reconcile now; otherwise its
             // future turn-ended event will do so.
-            const foreignTurnAlreadyEnded =
-              this.foreignTurnEndedEpoch !== foreignTurnEndedAtStart;
-            const reloadPending = this.foreignTranscriptReloadPending;
-            this.set({
-              ...this.snapshot,
-              messages: this.snapshot.messages.filter(
-                (item) => item.id !== userId && item.id !== assistantId,
-              ),
-              queued: completion
-                ? this.snapshot.queued
-                : [
-                    {
+            this.dispatch(
+              {
+                type: 'local-rejected',
+                requeue: completion
+                  ? null
+                  : {
                       id: nextId(),
                       text,
                       ...(opts ? { opts } : {}),
                       ...(images.length > 0 ? { images } : {}),
                     },
-                    ...this.snapshot.queued,
-                  ],
-              busy: true,
-              turnNotice: foreignTurnAlreadyEnded ? null : TURN_NOTICE,
-            });
+                foreignEnded: this.foreignTurnEndedEpoch !== foreignTurnEndedAtStart,
+              },
+              {
+                messages: this.snapshot.messages.filter(
+                  (item) => item.id !== userId && item.id !== assistantId,
+                ),
+              },
+            );
             completion?.reject(new Error(message));
             finish();
-            if (reloadPending) void this.reloadAfterForeignTurn();
             return;
           }
           patch((m) => ({ ...m, streaming: false, error: message }));
@@ -441,36 +425,20 @@ export class ChatSession {
           this.emitActivity({ kind: 'turn-ended', at: Date.now(), failed: true });
           completion?.reject(new Error(message));
           this.pendingControl.clear();
-          const reloadPending = this.foreignTranscriptReloadPending;
-          const foreignOpen = this.foreignTurns.size > 0;
+          finish();
           // The engine will not drive a conversation another Claude Code holds: the next message
           // would fork it, and the owner has not chosen that. What was queued goes back to them.
-          const handBack = code === CLAUDE_LIVE_ELSEWHERE && this.snapshot.queued.length > 0;
-          this.set({
-            ...this.snapshot,
-            busy: reloadPending || foreignOpen,
-            turnNotice: foreignOpen ? TURN_NOTICE : null,
-            activeCrew: dropUnboundProvisional(this.snapshot.activeCrew),
-            refused: code === CLAUDE_LIVE_ELSEWHERE,
-            ...(handBack ? { queued: [], returned: [...this.snapshot.returned, ...this.snapshot.queued] } : {}),
-          });
-          finish();
-          if (reloadPending) void this.reloadAfterForeignTurn();
-          else if (!foreignOpen) this.drainQueue();
+          const refused = code === CLAUDE_LIVE_ELSEWHERE;
+          this.dispatch(
+            { type: 'local-ended', refused },
+            { activeCrew: dropUnboundProvisional(this.snapshot.activeCrew), refused },
+          );
         },
       },
       opts,
       images,
       this.clientId,
     );
-  }
-
-  /** Start the oldest queued message, if any, now that the turn has ended. */
-  private drainQueue(): void {
-    const [next, ...rest] = this.snapshot.queued;
-    if (!next) return;
-    this.set({ ...this.snapshot, queued: rest });
-    this.startTurn(next.text, next.opts, next.images);
   }
 
   /** The queued messages an engine refusal handed back, for the composer; each is given once. */
@@ -483,9 +451,9 @@ export class ChatSession {
 
   /** Drop one queued message and return it, so the panel can restore its text. */
   unqueue(id: string): QueuedMessage | null {
-    const found = this.snapshot.queued.find((m) => m.id === id);
+    const found = this.turn.queue.find((m) => m.id === id);
     if (!found) return null;
-    this.set({ ...this.snapshot, queued: this.snapshot.queued.filter((m) => m.id !== id) });
+    this.dispatch({ type: 'dequeue', id });
     return found;
   }
 
@@ -493,31 +461,30 @@ export class ChatSession {
    * Stop the in-flight turn and hand back everything that was queued behind it.
    *
    * Stopping must neither silently fire a queued message nor silently drop one,
-   * so the cleared entries are returned for the composer to restore.
+   * so the cleared entries are returned for the composer to restore. Another
+   * client's turn is not this tab's to stop: while one is open the chat stays busy.
    */
   cancel(): QueuedMessage[] {
     // A compaction has no stream to cancel; it ends on its own.
-    if (this.compacting) return [];
+    if (this.turn.local === 'compact') return [];
     this.cancelStream?.();
     this.cancelStream = null;
     this.awaitedTurnReject?.(new Error('chat turn cancelled'));
     this.awaitedTurnReject = null;
-    this.localTurnInFlight = false;
-    this.foreignTranscriptReloadPending = false;
     this.pendingControl.clear();
     this.pendingTurnNotifications.splice(0);
-    const queued = this.snapshot.queued;
-    this.set({
-      ...this.snapshot,
-      queued: [],
-      busy: false,
-      activeCrew: dropUnboundProvisional(this.snapshot.activeCrew),
-      messages: this.snapshot.messages.map((item) =>
-        !isChatEventItem(item) && !isCrewAuditItem(item) && item.streaming
-          ? { ...item, streaming: false, stopped: true }
-          : item,
-      ),
-    });
+    const queued = this.turn.queue;
+    this.dispatch(
+      { type: 'cancel' },
+      {
+        activeCrew: dropUnboundProvisional(this.snapshot.activeCrew),
+        messages: this.snapshot.messages.map((item) =>
+          !isChatEventItem(item) && !isCrewAuditItem(item) && item.streaming
+            ? { ...item, streaming: false, stopped: true }
+            : item,
+        ),
+      },
+    );
     return queued;
   }
 
@@ -528,22 +495,18 @@ export class ChatSession {
    */
   async compact(instructions?: string): Promise<void> {
     if (this.snapshot.busy) throw new Error('a turn is running — compact when it ends');
-    this.compacting = true;
-    this.localTurnInFlight = true;
-    this.set({ ...this.snapshot, busy: true, turnNotice: COMPACT_NOTICE });
+    this.dispatch({ type: 'compact-started' });
     let failure: Error | null = null;
     try {
       await this.orchestrator.compact(instructions, this.clientId);
     } catch (error) {
       failure = error instanceof Error ? error : new Error('the compaction failed');
     }
-    this.compacting = false;
-    this.localTurnInFlight = false;
     // The context the meter showed is gone; the next turn reports it again.
     if (failure === null) this.set({ ...this.snapshot, usage: null });
     this.emitActivity({ kind: 'turn-ended', at: Date.now(), ...(failure !== null ? { failed: true as const } : {}) });
     // Reloads the transcript (now with the compaction), settles busy, and sends what queued meanwhile.
-    await this.reloadAfterForeignTurn();
+    await this.dispatchSettled({ type: 'compact-ended' });
     void this.refresh().catch(() => undefined);
     if (failure !== null) throw failure;
   }
@@ -568,37 +531,34 @@ export class ChatSession {
     this.cancelStream = null;
     this.awaitedTurnReject?.(new Error('chat changed before the turn completed'));
     this.awaitedTurnReject = null;
-    this.localTurnInFlight = false;
-    this.foreignTranscriptReloadPending = false;
-    // A switch starts the new session's turn tracking from scratch: an end
-    // for the previous session's turn may never come.
-    this.foreignTurns.clear();
     this.pendingControl.clear();
     this.pendingTurnNotifications.splice(0);
     this.subscribeToEvents();
     // A live agent-turn partial belongs to the previous conversation view; the
     // supplied messages are the whole truth.
     this.agentMessageId = null;
+    // A switch starts the new session's turn tracking from scratch: an end
+    // for the previous session's turn may never come.
+    //
     // Reopen/load/root/new-chat clears live crew and unread: stored transcripts
     // never reconstruct active rows. The queue is cleared with them — this is
     // the one place queued text is dropped, and only as part of an explicit
     // conversation switch that already cancels the in-flight turn: a message
     // queued for one conversation must never fire into another.
-    this.set({
-      ...this.snapshot,
-      messages,
-      busy: false,
-      queued: [],
-      usage: null,
-      activeSessionPath,
-      // Stale once the path moved; `refresh` re-reads it.
-      activeSession:
-        this.snapshot.activeSession?.path === activeSessionPath ? this.snapshot.activeSession : null,
-      activeCrew: [],
-      crewUnread: 0,
-      turnNotice: null,
-      refused: false,
-    });
+    this.dispatch(
+      { type: 'reset' },
+      {
+        messages,
+        usage: null,
+        activeSessionPath,
+        // Stale once the path moved; `refresh` re-reads it.
+        activeSession:
+          this.snapshot.activeSession?.path === activeSessionPath ? this.snapshot.activeSession : null,
+        activeCrew: [],
+        crewUnread: 0,
+        refused: false,
+      },
+    );
   }
 
   /**
@@ -706,17 +666,15 @@ export class ChatSession {
     ticket?: TurnAttentionTicket | null,
   ): Promise<void> {
     if (chunk.kind === 'turn-started') {
-      this.foreignTurns.add(chunk.origin);
-      this.set({ ...this.snapshot, busy: true, turnNotice: TURN_NOTICE });
+      this.dispatch({ type: 'foreign-started', origin: chunk.origin });
       return;
     }
 
     if (chunk.kind === 'turn-ended') {
-      // Only this origin's turn ended; another may still hold the session.
-      this.foreignTurns.delete(chunk.origin);
-      if (this.localTurnInFlight && ticket) this.pendingTurnNotifications.push(ticket);
-      await this.foreignTurnGone();
-      if (!this.localTurnInFlight) this.finishTurnNotification(ticket ?? null);
+      // A turn of this tab's own defers the reload, and the notification with it.
+      if (this.turn.local !== 'idle' && ticket) this.pendingTurnNotifications.push(ticket);
+      await this.dispatchSettled({ type: 'foreign-ended', origin: chunk.origin });
+      if (this.turn.local === 'idle') this.finishTurnNotification(ticket ?? null);
       return;
     }
 
@@ -770,13 +728,7 @@ export class ChatSession {
     if (!sentByAWindow) void notifyVault(chunk.target);
     // A run the engine started itself is already streaming into its own message.
     if (chunk.origin === 'agent' && this.agentMessageId) {
-      const existing = this.agentMessageId;
-      this.set({
-        ...this.snapshot,
-        messages: this.snapshot.messages.map((item) =>
-          !isChatEventItem(item) && !isCrewAuditItem(item) && item.id === existing ? reduceChatChunk(item, request) : item,
-        ),
-      });
+      this.updateMessage(this.agentMessageId, (item) => reduceChatChunk(item, request));
       return;
     }
     // The transcript reload at that turn's end replaces this placeholder.
@@ -792,7 +744,7 @@ export class ChatSession {
    * projection state that the end-of-turn transcript reload replaces.
    */
   private followAgentChunk(envelope: Extract<ChatChunk, { kind: 'agent-chunk' }>): void {
-    if (!this.foreignTurns.has('agent')) return;
+    if (!this.turn.foreign.includes('agent')) return;
     const inner = envelope.chunk;
     if (inner.kind === 'usage') {
       // Context occupancy, like a local send reports it — no message needed.
@@ -806,16 +758,8 @@ export class ChatSession {
       });
       return;
     }
-    const existing = this.agentMessageId;
-    if (existing) {
-      this.set({
-        ...this.snapshot,
-        messages: this.snapshot.messages.map((item) =>
-          !isChatEventItem(item) && !isCrewAuditItem(item) && item.id === existing
-            ? reduceChatChunk(item, inner)
-            : item,
-        ),
-      });
+    if (this.agentMessageId) {
+      this.updateMessage(this.agentMessageId, (item) => reduceChatChunk(item, inner));
       return;
     }
     const id = nextId();
@@ -843,45 +787,17 @@ export class ChatSession {
     this.agentMessageId = null;
   }
 
-  /** A foreign turn is over: reconcile now, or once the local send settles. */
-  private async foreignTurnGone(): Promise<void> {
-    if (this.localTurnInFlight) {
-      // A client send can be waiting for a pi-crew-triggered run. Do not erase
-      // that send's optimistic messages or make the composer look idle; reload
-      // the durable timeline only after the local stream itself settles.
-      this.foreignTranscriptReloadPending = true;
-      // But the agent turn itself is over: its temporary live message must not
-      // keep streaming on screen until the local send finishes. The deferred
-      // reload restores the durable truth.
-      this.dropAgentMessage();
-      this.set({
-        ...this.snapshot,
-        busy: true,
-        turnNotice: this.foreignTurns.size > 0 ? TURN_NOTICE : null,
-      });
-      return;
-    }
-    await this.reloadAfterForeignTurn();
-  }
-
   /**
    * A reconnect can miss a foreign turn's end, which would hold busy forever:
    * forget the open foreign turns (and a send left waiting on one) and
-   * reconcile as if they had ended. A turn still running re-announces itself
+   * reconcile as if they had ended. A partial from the disconnected stream is
+   * dropped while truth is reloaded. A turn still running re-announces itself
    * by rejecting the drained send, and its end arrives on the new stream.
    * Serialized behind observation work already queued from the old stream.
    */
   private forgetForeignTurns(): void {
     this.observationWork = this.observationWork
-      .then(async () => {
-        const stuck = !this.localTurnInFlight && this.snapshot.busy;
-        if (this.foreignTurns.size === 0 && !stuck) return;
-        this.foreignTurns.clear();
-        // A partial from the disconnected stream must not stay visible while
-        // truth is being reloaded.
-        this.dropAgentMessage();
-        await this.foreignTurnGone();
-      })
+      .then(() => this.dispatchSettled({ type: 'foreign-forgotten' }))
       .catch(() => undefined);
   }
 
@@ -895,12 +811,12 @@ export class ChatSession {
   private resync(): void {
     this.observationWork = this.observationWork
       .then(async () => {
-        if (this.closed || this.localTurnInFlight || this.snapshot.busy) return;
+        if (this.closed || this.snapshot.busy) return;
         const [messages, current] = await Promise.all([
           this.orchestrator.transcript(),
           this.orchestrator.currentChat(),
         ]);
-        if (this.closed || this.localTurnInFlight || this.snapshot.busy) return;
+        if (this.closed || this.snapshot.busy) return;
         this.agentMessageId = null;
         this.set({ ...this.snapshot, messages, activeSession: current, activeSessionPath: current?.path ?? null });
       })
@@ -908,39 +824,66 @@ export class ChatSession {
   }
 
   /**
-   * Reload after a foreign turn; release the local queue only when nothing at
-   * all is busy (no local send, no foreign turn still open).
+   * Re-read the durable transcript after a foreign turn or a compaction. The
+   * turn state decides whether it is shown and whether the queue may drain.
    */
-  private async reloadAfterForeignTurn(): Promise<void> {
-    this.foreignTranscriptReloadPending = false;
-    let messages: ChatTimelineItem[] | null = null;
+  private async reload(): Promise<void> {
+    let transcript: ChatTimelineItem[] | null = null;
     try {
-      messages = await this.orchestrator.transcript();
+      transcript = await this.orchestrator.transcript();
     } catch {
       // Transcript reconciliation is best effort; never strand queued input.
     }
-    if (this.localTurnInFlight) {
-      this.foreignTranscriptReloadPending = true;
-      return;
-    }
-    const foreignOpen = this.foreignTurns.size > 0;
-    if (messages) {
+    this.dispatch({ type: 'reload-settled', transcript });
+  }
+
+  /** Show a settled reload, then finish the turn notifications deferred behind it. */
+  private showReload(transcript: ChatTimelineItem[] | null): void {
+    if (transcript) {
       this.agentMessageId = null; // the transcript replaces the partial
-    } else if (this.agentMessageId && !this.foreignTurns.has('agent')) {
+      this.set({ ...this.snapshot, messages: transcript });
+    } else if (this.agentMessageId && !this.turn.foreign.includes('agent')) {
       // The reload failed, but the agent turn is closed: its stale partial
       // must not outlive it with busy already false.
       this.dropAgentMessage();
     }
-    this.set({
-      ...this.snapshot,
-      ...(messages ? { messages } : {}),
-      busy: foreignOpen,
-      turnNotice: foreignOpen ? TURN_NOTICE : null,
-    });
     for (const ticket of this.pendingTurnNotifications.splice(0)) {
       this.finishTurnNotification(ticket);
     }
-    if (!foreignOpen) this.drainQueue();
+  }
+
+  /** Apply a turn event: publish the derived snapshot with `patch`, then run its effects. */
+  private dispatch(event: TurnEvent, patch?: Partial<ChatSessionSnapshot>): void {
+    void this.dispatchSettled(event, patch);
+  }
+
+  /** `dispatch`, resolving once a transcript reload it started has settled. */
+  private dispatchSettled(event: TurnEvent, patch?: Partial<ChatSessionSnapshot>): Promise<void> {
+    const { state, effects } = reduceTurn(this.turn, event);
+    const changed = state !== this.turn;
+    this.turn = state;
+    if (changed || patch) this.set({ ...this.snapshot, ...patch });
+    let reloaded: Promise<void> = Promise.resolve();
+    for (const effect of effects) {
+      switch (effect.kind) {
+        case 'start':
+          this.openTurn(effect.message.text, effect.message.opts, effect.message.images);
+          break;
+        case 'reload':
+          reloaded = this.reload();
+          break;
+        case 'show-transcript':
+          this.showReload(effect.transcript);
+          break;
+        case 'drop-agent-partial':
+          this.dropAgentMessage();
+          break;
+        case 'hand-back':
+          this.set({ ...this.snapshot, returned: [...this.snapshot.returned, ...effect.messages] });
+          break;
+      }
+    }
+    return reloaded;
   }
 
   /**
@@ -1128,8 +1071,19 @@ export class ChatSession {
     this.activityListeners.forEach((listener) => listener(activity));
   }
 
+  /** Apply `fn` to one chat message of the timeline, by id. */
+  private updateMessage(id: string, fn: (message: ChatMessage) => ChatMessage): void {
+    this.set({
+      ...this.snapshot,
+      messages: this.snapshot.messages.map((item) =>
+        !isChatEventItem(item) && !isCrewAuditItem(item) && item.id === id ? fn(item) : item,
+      ),
+    });
+  }
+
   private set(snapshot: ChatSessionSnapshot): void {
-    this.snapshot = snapshot;
+    // Busy, the notice and the queue are the turn state's, never written by hand.
+    this.snapshot = { ...snapshot, ...turnView(this.turn) };
     this.listeners.forEach((listener) => listener());
   }
 }
