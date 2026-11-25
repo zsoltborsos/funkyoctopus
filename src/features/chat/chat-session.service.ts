@@ -1019,7 +1019,9 @@ export class ChatSession {
       throw error;
     }
     this.load(messages, null, { type: 'switch-ended' });
-    await this.refresh();
+    // The move has landed: the history list follows, but its read is not part of
+    // the switch, so a slow or failed one neither holds nor undoes the pick.
+    void this.refresh().catch(() => undefined);
   }
 
   /**

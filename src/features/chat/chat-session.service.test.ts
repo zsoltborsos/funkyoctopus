@@ -1685,6 +1685,15 @@ describe('ChatSession.setRoot: a folder switch (decision 16)', () => {
     expect(session.takeReturned().map((message) => message.text)).toEqual(['typed meanwhile']);
   });
 
+  it('lands when the sidecar answers, whatever the history read that follows does', async () => {
+    const { orchestrator, session, moved, answer } = switching();
+    orchestrator.listChats.mockImplementationOnce(() => Promise.reject(new Error('history unavailable')));
+
+    answer();
+    await expect(moved).resolves.toBeUndefined();
+    expect(session.getSnapshot()).toMatchObject({ busy: false, turnNotice: null });
+  });
+
   it('cannot be stopped, and a second switch is refused while one is out', async () => {
     const { session, moved, answer } = switching();
     session.send('typed meanwhile');

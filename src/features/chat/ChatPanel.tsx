@@ -156,9 +156,10 @@ export function ChatPanel() {
   const orchestrator = useService(CHAT_ORCHESTRATOR);
   const [globalRoot, setGlobalRoot] = useState(knownGlobalRoot);
   // The tab's own working folder (null is Global) and engine.
-  const { folder, kind } = useTabIdentity();
+  const { folder, kind, switching } = useTabIdentity();
   const barTitle = activeSession?.title ?? 'untitled chat';
-  const barCwd = activeSession?.cwd ?? folder ?? globalRoot;
+  // While a pick is in flight the bar shows the picked folder, as the selector does.
+  const barCwd = (switching ? folder : activeSession?.cwd ?? folder) ?? globalRoot;
   useEffect(() => {
     let live = true;
     void orchestrator
@@ -812,7 +813,9 @@ export function ChatPanel() {
             onPaste={onPaste}
             onFocus={markCrewSeen}
             placeholder={
-              busy
+              switching
+                ? 'switching folder — Enter queues the message for the new folder'
+                : busy
                 ? 'turn in progress — Enter queues the message for when it ends; Esc stops'
                 : chatAttachments.length > 0
                   ? 'say something about the attachment…  (Enter to send)'
@@ -851,7 +854,8 @@ export function ChatPanel() {
 
             {usage && <ContextMeter usage={usage} />}
 
-            {busy ? (
+            {/* A folder switch cannot be stopped: SEND stays, and queues. */}
+            {busy && !switching ? (
               <button
                 type="button"
                 onClick={stop}

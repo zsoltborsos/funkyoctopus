@@ -124,7 +124,7 @@ export function ProjectSelector() {
 
   return (
     <label className="mb-3 flex flex-col gap-1 border-b border-border pb-3 font-mono text-xs text-muted">
-      <span className="flex items-center justify-between gap-2">
+      <span className="flex items-center justify-between gap-2 whitespace-nowrap">
         WORKING FOLDER
         {switching && <BusyMarker label="switching…" />}
       </span>
@@ -146,7 +146,7 @@ export function ProjectSelector() {
             ) ?? null;
           pick(project);
         }}
-        className="min-w-0 rounded border border-border bg-bg py-1.5 pl-2 pr-6 text-text disabled:cursor-wait"
+        className="min-w-0 rounded border border-border bg-bg py-1.5 pl-2 pr-6 text-text disabled:cursor-wait disabled:opacity-60"
       >
         <option value="">Global · {globalRoot || 'workspace'}</option>
         {retained.map((project) => (
