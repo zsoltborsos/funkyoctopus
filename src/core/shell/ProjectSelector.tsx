@@ -1,12 +1,10 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useService } from '@core/container/useService.ts';
 import { CHAT_ORCHESTRATOR } from '@features/chat/chat-orchestrator.client.ts';
-import { CHAT_SESSION } from '@features/chat/chat-session.service.ts';
-import { CHAT_SESSIONS } from '@features/chat/chat-sessions.service.ts';
-import { useTabFolder } from '@features/chat/useTabFolder.ts';
+import { useTabIdentity } from '@features/chat/useTabIdentity.ts';
 import type { Project } from '@features/settings/preferences.types.ts';
-import { MAIN_CHAT, type ChatSessionInfo, type ProjectCatalog } from '@shared/transport/protocol.ts';
-import { FOLDER_NOT_FOUND, wireErrorCode } from '@shared/transport/errors.ts';
+import type { ProjectCatalog } from '@shared/transport/protocol.ts';
+import { BusyMarker } from './BusyMarker.tsx';
 
 /** Sentinel select value for the "Open folder…" typed-path option. */
 const OPEN_FOLDER = '__open-folder__';
@@ -58,44 +56,21 @@ function projectForCwd(cwd: string, catalog: ProjectCatalog | null): Project | n
 
 export function ProjectSelector() {
   const orchestrator = useService(CHAT_ORCHESTRATOR);
-  const chat = useService(CHAT_SESSION);
-  const sharedCwd = useSyncExternalStore(chat.subscribe, chat.getSnapshot).activeSession?.cwd;
-  // The folder is the shown tab's own (T2.2 review); the tabs say when the shown tab is settled.
-  const tabs = useService(CHAT_SESSIONS);
-  const tabsReady = useSyncExternalStore(tabs.subscribe, () => tabs.getSnapshot().ready);
-  const { folder, setFolder } = useTabFolder();
+  // The shown tab's folder, from its slot record plus a pick in flight (decision 16).
+  const { folder, switching, error, pick: pickFolder } = useTabIdentity();
   const [catalog, setCatalog] = useState<ProjectCatalog | null>(null);
-  const [catalogReady, setCatalogReady] = useState(false);
-  /** What `currentChat` said, and for which tab. */
-  const [initialSession, setInitialSession] = useState<{ chatId: string; session: ChatSessionInfo | null }>();
   const [opening, setOpening] = useState(false);
   const [typedPath, setTypedPath] = useState('');
   const [typedError, setTypedError] = useState<string | null>(null);
   const catalogRequest = useRef<Promise<void> | null>(null);
-  const catalogGeneration = useRef(0);
-  /** Invalidates mount work whenever a newer root decision reaches this tab. */
-  const rootDecisionGeneration = useRef(0);
-  /** The root-decision generation currentChat's answer belongs to. */
-  const initialGeneration = useRef(0);
 
   const refreshCatalog = useCallback(() => {
     // Pointer focus and pointer down can arrive together; share their request.
     if (catalogRequest.current) return;
-    const generation = ++catalogGeneration.current;
     const request = orchestrator
       .discoverProjects()
-      .then((found) => {
-        if (catalogGeneration.current === generation) {
-          setCatalog(found);
-          setCatalogReady(true);
-        }
-      })
-      .catch(() => {
-        if (catalogGeneration.current === generation) {
-          setCatalog(null);
-          setCatalogReady(true);
-        }
-      })
+      .then((found) => setCatalog(found))
+      .catch(() => setCatalog(null))
       .finally(() => {
         if (catalogRequest.current === request) catalogRequest.current = null;
       });
@@ -104,90 +79,10 @@ export function ProjectSelector() {
 
   useEffect(() => {
     refreshCatalog();
-    const generation = rootDecisionGeneration.current;
-    void orchestrator
-      .currentChat()
-      .then((session) => {
-        if (rootDecisionGeneration.current === generation) {
-          initialGeneration.current = generation;
-          setInitialSession({ chatId: orchestrator.chatId, session });
-        }
-      })
-      .catch(() => undefined);
     return () => {
-      catalogGeneration.current += 1;
       catalogRequest.current = null;
-      rootDecisionGeneration.current += 1;
     };
-  }, [orchestrator, refreshCatalog]);
-
-  // Effects read the latest folder and catalog without re-running when they change.
-  const adoptFolder = useEffectEvent((project: Project | null) => setFolder(project));
-  const storedFolder = useEffectEvent(() => folder);
-  const currentCatalog = useEffectEvent(() => catalog);
-
-  // ChatSession already follows foreign `session-changed` events for the
-  // transcript. Mark it as the newest root decision before mount initialization
-  // can act, then mirror it locally without sending a mutation back.
-  useEffect(() => {
-    if (!sharedCwd) return;
-    rootDecisionGeneration.current += 1;
-    if (catalogReady) {
-      const project = projectForCwd(sharedCwd, currentCatalog());
-      adoptFolder(project);
-      // The history follows the folder shown, which a reload or another client's switch moved.
-      void chat.followRoot(project?.path ?? null).catch(() => undefined);
-    }
-  }, [catalogReady, sharedCwd, chat]);
-
-  // Once per window, for `main` only: a created tab already has its folder on
-  // the sidecar, and re-rooting it would swap its new conversation for an old
-  // one. It waits for the tabs, so a reload restoring another tab never
-  // re-roots `main` with that tab's folder.
-  const initialized = useRef(false);
-  useEffect(() => {
-    if (!tabsReady || !catalogReady || initialSession?.chatId !== MAIN_CHAT || initialized.current) return;
-    if (orchestrator.chatId !== MAIN_CHAT) return;
-    initialized.current = true;
-    // The decision is only valid for the root state currentChat saw: a pick or a
-    // foreign switch since then (which may land before the catalog does) wins.
-    const generation = initialGeneration.current;
-    if (rootDecisionGeneration.current !== generation) return;
-    if (initialSession.session) {
-      const project = projectForCwd(initialSession.session.cwd, catalog);
-      adoptFolder(project);
-      void chat.followRoot(project?.path ?? null).catch(() => undefined);
-      return;
-    }
-
-    // With no shared session to adopt, restore main's own stored root. Validate
-    // it first so a selection retained from another machine still falls back to
-    // Global only for the sidecar's explicit FOLDER_NOT_FOUND response.
-    const stored = storedFolder();
-    if (!stored) {
-      if (rootDecisionGeneration.current === generation) {
-        void chat.setRoot(null).catch(() => undefined);
-      }
-      return;
-    }
-    const restoreStored = async (): Promise<void> => {
-      try {
-        await orchestrator.resolveProject(stored.path);
-      } catch (error: unknown) {
-        if (rootDecisionGeneration.current !== generation) return;
-        if (wireErrorCode(error) === FOLDER_NOT_FOUND) {
-          adoptFolder(null);
-          await chat.setRoot(null).catch(() => undefined);
-          return;
-        }
-        await chat.setRoot(stored.path).catch(() => undefined);
-        return;
-      }
-      if (rootDecisionGeneration.current !== generation) return;
-      await chat.setRoot(stored.path).catch(() => undefined);
-    };
-    void restoreStored();
-  }, [catalog, catalogReady, chat, initialSession, orchestrator, tabsReady]);
+  }, [refreshCatalog]);
 
   const globalRoot = catalog?.globalRoot ?? '';
   const known = catalog?.known ?? [];
@@ -199,17 +94,16 @@ export function ProjectSelector() {
   // Roots are derived before the known-dedup so a folder under a root that is
   // itself a known project still labels as `personal/child`, not `child`.
   const roots = topLevelRoots(folders.filter((f) => f.path !== globalRoot).map((f) => f.path));
-  const stored = folder;
-  // A stored project absent from both lists stays selectable, as today.
+  const current = folder === null ? null : projectForCwd(folder, catalog);
+  // The tab's folder stays selectable when it is in neither list.
   const retained =
-    stored && !knownPaths.has(stored.path) && !shownFolders.some((f) => f.path === stored.path)
-      ? [stored]
+    current && !knownPaths.has(current.path) && !shownFolders.some((f) => f.path === current.path)
+      ? [current]
       : [];
 
   const pick = (project: Project | null) => {
-    rootDecisionGeneration.current += 1;
-    setFolder(project);
-    void chat.setRoot(project?.path ?? null).catch(() => undefined);
+    // The pick shows at once, marked switching; a failure is shown below.
+    void pickFolder(project?.path ?? null);
     setOpening(false);
     setTypedPath('');
     setTypedError(null);
@@ -226,14 +120,18 @@ export function ProjectSelector() {
     }
   };
 
-  const selected = stored?.id ?? '';
+  const selected = current?.id ?? '';
 
   return (
     <label className="mb-3 flex flex-col gap-1 border-b border-border pb-3 font-mono text-xs text-muted">
-      WORKING FOLDER
+      <span className="flex items-center justify-between gap-2">
+        WORKING FOLDER
+        {switching && <BusyMarker label="switching…" />}
+      </span>
       <select
         aria-label="Working folder"
         value={selected}
+        disabled={switching}
         onFocus={refreshCatalog}
         onPointerDown={refreshCatalog}
         onChange={(event) => {
@@ -248,7 +146,7 @@ export function ProjectSelector() {
             ) ?? null;
           pick(project);
         }}
-        className="min-w-0 rounded border border-border bg-bg py-1.5 pl-2 pr-6 text-text"
+        className="min-w-0 rounded border border-border bg-bg py-1.5 pl-2 pr-6 text-text disabled:cursor-wait"
       >
         <option value="">Global · {globalRoot || 'workspace'}</option>
         {retained.map((project) => (
@@ -314,6 +212,7 @@ export function ProjectSelector() {
         </span>
       )}
       {typedError && <span className="text-danger">{typedError}</span>}
+      {error && <span role="alert" className="text-danger">could not switch folder: {error}</span>}
     </label>
   );
 }

@@ -12,7 +12,7 @@ import type {
   ChatTimelineItem,
   EngineKind,
 } from '@shared/transport/protocol.ts';
-import { TabFolders } from './tab-folders.ts';
+import { TabIdentities } from './tab-identity.ts';
 import type { ChatOrchestrator } from './chat-orchestrator.client.ts';
 import { ChatSession } from './chat-session.service.ts';
 import { ChatSessions, ReviewNavigation, type ChatSessionsTransport } from './chat-sessions.service.ts';
@@ -58,7 +58,7 @@ interface SidecarChats {
 
 function harness(
   storage = new MemoryStorageAdapter(),
-  options: { folders?: TabFolders; sidecar?: SidecarChats } = {},
+  options: { identities?: TabIdentities; sidecar?: SidecarChats } = {},
 ) {
   /** What `chat.open` answers in tabs created from now on. */
   const opens: { next: ChatOpenResult } = { next: { items: [] } };
@@ -104,6 +104,10 @@ function harness(
         chatId,
         transcript: () => Promise.resolve(options.sidecar?.transcripts.get(chatId) ?? []),
         listChats: () => Promise.resolve([]),
+        setRoot: (path: string | null, clientId?: string) => {
+          calls.push({ method: 'chat.setRoot', params: { chatId, path, clientId } });
+          return Promise.resolve(options.sidecar?.transcripts.get(chatId) ?? []);
+        },
         currentChat: () => Promise.resolve(options.sidecar?.current.get(chatId) ?? null),
         observe: (handlers: { onChunk: (chunk: ChatChunk) => void }) => {
           tab.observe.push(handlers);
@@ -126,7 +130,7 @@ function harness(
       return { session, scope: new Container() };
     },
     storage,
-    [{ retain: (ids) => void retained.push([...ids]) }, ...(options.folders ? [options.folders] : [])],
+    [{ retain: (ids) => void retained.push([...ids]) }, ...(options.identities ? [options.identities] : [])],
   );
   const slotsStream = () => {
     const open = streams.filter((stream) => !stream.cancelled);
@@ -213,8 +217,7 @@ describe('ChatSessions: the tab list follows the sidecar', () => {
   });
 
   it('says why when a sidecar older than this page sends slots it cannot read, and recovers on a good snapshot', () => {
-    const folders = new TabFolders(new MemoryStorageAdapter());
-    const { store, emit } = harness(new MemoryStorageAdapter(), { folders });
+    const { store, emit } = harness(new MemoryStorageAdapter(), { identities: new TabIdentities() });
     // A pre-T2.3 sidecar: its slots carry no root.
     const old = { ...slot('main', 'pi', { session: info('pi', 'm1') }), root: undefined } as unknown as ChatSlotInfo;
 
@@ -503,64 +506,54 @@ describe('ChatSessions: activity for the away digest', () => {
   });
 });
 
-describe('ChatSessions: tab folders follow the sidecar’s slots (T2.3)', () => {
-  it('a tab created elsewhere shows its real folder at once', () => {
-    const folders = new TabFolders(new MemoryStorageAdapter());
-    const { emit } = harness(new MemoryStorageAdapter(), { folders });
+describe('ChatSessions: each tab’s identity follows the sidecar’s slots (decision 16)', () => {
+  it('a tab created elsewhere shows its real engine and folder at once', () => {
+    const identities = new TabIdentities();
+    const { emit } = harness(new MemoryStorageAdapter(), { identities });
     emit({ kind: 'slots', slots: [slot('main')] });
-    emit({ kind: 'slot-created', slot: slot('f1', 'pi', { root: '/work/fo' }), origin: 'cli:7' });
+    emit({ kind: 'slot-created', slot: slot('f1', 'claude-code', { root: '/work/fo' }), origin: 'cli:7' });
 
-    expect(folders.forTab('f1').get()).toMatchObject({ id: '/work/fo', path: '/work/fo', name: 'fo' });
+    expect(identities.get('f1')).toMatchObject({ kind: 'claude-code', folder: '/work/fo' });
   });
 
-  it('a Global root holding no session says nothing: main keeps its stored folder (the first T2.3 boot)', () => {
-    const old = { id: '/old', name: 'old', path: '/old', envTier: 'normal' as const };
-    const storage = new MemoryStorageAdapter();
-    storage.set('funkyoctopus.chat.tab-folders', { main: old });
-    const folders = new TabFolders(storage);
-    const { emit } = harness(new MemoryStorageAdapter(), { folders });
+  it('a tab this window creates has its slot’s folder before it is shown', async () => {
+    const identities = new TabIdentities();
+    const { store, emit, answers } = harness(new MemoryStorageAdapter(), { identities });
     emit({ kind: 'slots', slots: [slot('main')] });
-    expect(folders.forTab('main').get()).toEqual(old);
+    answers.set('chat.create', (params) => slot('n1', params.kind as EngineKind, { root: params.root as string }));
 
-    // A Global root that holds a session is where the chat is: followed.
-    emit({ kind: 'slot-state', slot: slot('main', 'pi', { session: info('pi', 'g1') }) });
-    expect(folders.forTab('main').get()).toBeNull();
+    await store.create('pi', '/work/fo');
+
+    expect(identities.get('n1')).toMatchObject({ kind: 'pi', folder: '/work/fo' });
   });
 
-  it('an older slot state never undoes a folder the browser just picked; the sidecar catching up, or a later move, is followed', () => {
-    let now = 1_000;
-    const folders = new TabFolders(new MemoryStorageAdapter(), () => now);
-    const { emit } = harness(new MemoryStorageAdapter(), { folders });
-    emit({ kind: 'slots', slots: [slot('main'), slot('b', 'claude-code', { root: '/work/old' })] });
-
-    folders.forTab('b').set({ id: '/work/new', name: 'new', path: '/work/new', envTier: 'normal' });
-    // Sent before the sidecar took the move in (Claude's setRoot still reading latestIn).
-    emit({ kind: 'slot-state', slot: slot('b', 'claude-code', { root: '/work/old', busy: true }) });
-    expect(folders.forTab('b').get()?.path).toBe('/work/new');
-
-    emit({ kind: 'slot-state', slot: slot('b', 'claude-code', { root: '/work/new' }) });
-    emit({ kind: 'slot-state', slot: slot('b', 'claude-code', { root: '/work/third' }) });
-    expect(folders.forTab('b').get()?.path).toBe('/work/third');
-
-    // A pick the sidecar never confirms (it failed) stops holding after a while.
-    folders.forTab('b').set({ id: '/work/fails', name: 'fails', path: '/work/fails', envTier: 'normal' });
-    emit({ kind: 'slot-state', slot: slot('b', 'claude-code', { root: '/work/third', busy: true }) });
-    expect(folders.forTab('b').get()?.path).toBe('/work/fails');
-    now += 16_000;
-    emit({ kind: 'slot-state', slot: slot('b', 'claude-code', { root: '/work/third' }) });
-    expect(folders.forTab('b').get()?.path).toBe('/work/third');
-  });
-
-  it('follows a folder switch made in another window, and keeps a known project’s own entry when it already matches', () => {
-    const folders = new TabFolders(new MemoryStorageAdapter());
-    const known = { id: '/work/fo', name: 'FunkyOctopus', path: '/work/fo', envTier: 'normal' as const };
-    folders.forTab('b').set(known);
-    const { emit } = harness(new MemoryStorageAdapter(), { folders });
+  it('follows a folder switch made in another window, and forgets a closed tab', () => {
+    const identities = new TabIdentities();
+    const { emit } = harness(new MemoryStorageAdapter(), { identities });
     emit({ kind: 'slots', slots: [slot('main'), slot('b', 'pi', { root: '/work/fo' })] });
-    expect(folders.forTab('b').get()).toBe(known);
 
     emit({ kind: 'slot-state', slot: slot('b', 'pi', { root: '/work/other' }) });
-    expect(folders.forTab('b').get()?.path).toBe('/work/other');
+    expect(identities.get('b').folder).toBe('/work/other');
+
+    emit({ kind: 'slots', slots: [slot('main')] });
+    expect(identities.get('b').kind).toBeNull();
+  });
+
+  it('gives a `main` holding no conversation its own folder back, once per window', () => {
+    const { emit, calls } = harness();
+    emit({ kind: 'slots', slots: [slot('main', 'claude-code', { root: '/work/fo' })] });
+    emit({ kind: 'slots', slots: [slot('main', 'claude-code', { root: '/work/fo' })] });
+
+    expect(calls.filter((call) => call.method === 'chat.setRoot').map((call) => call.params)).toEqual([
+      { chatId: 'main', path: '/work/fo', clientId: 'window-main' },
+    ]);
+  });
+
+  it('leaves a `main` that holds a conversation where it is', () => {
+    const { emit, calls } = harness();
+    emit({ kind: 'slots', slots: [slot('main', 'pi', { root: '/work/fo', session: info('pi', 'm1') })] });
+
+    expect(calls.some((call) => call.method === 'chat.setRoot')).toBe(false);
   });
 });
 
@@ -577,8 +570,8 @@ describe('ChatSessions: a sidecar restart re-syncs without a reload (T2.3)', () 
 
   it('tabs, folders, transcripts and held sessions come back from the restored slots', async () => {
     const sidecar: SidecarChats = { transcripts: new Map(), current: new Map() };
-    const folders = new TabFolders(new MemoryStorageAdapter());
-    const { store, transport, emit, view } = harness(new MemoryStorageAdapter(), { folders, sidecar });
+    const identities = new TabIdentities();
+    const { store, transport, emit, view } = harness(new MemoryStorageAdapter(), { identities, sidecar });
     emit({
       kind: 'slots',
       slots: [slot('main', 'pi', { root: '/work/fo' }), slot('b', 'claude-code', { root: '/work/b' })],
@@ -611,8 +604,8 @@ describe('ChatSessions: a sidecar restart re-syncs without a reload (T2.3)', () 
     expect(store.getSnapshot().tabs.map((tab) => tab.chatId)).toEqual(['main', 'b', 'c']);
     expect(store.getSnapshot().activeChatId).toBe('b');
     expect(view('b')?.title).toBe('restored chat');
-    expect(folders.forTab('c').get()?.path).toBe('/work/c');
-    expect(folders.forTab('b').get()?.path).toBe('/work/b');
+    expect(identities.get('c').folder).toBe('/work/c');
+    expect(identities.get('b').folder).toBe('/work/b');
     expect(store.session('b').getSnapshot().messages.map((message) => message.id)).toEqual(['m1', 'm2']);
     expect(store.session('b').getSnapshot().activeSession).toEqual(restoredB);
     expect(store.session('main').getSnapshot().messages.map((message) => message.id)).toEqual(['p']);

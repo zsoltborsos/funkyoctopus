@@ -14,6 +14,7 @@ import type {
   ChatImageAttachment,
   ChatSessionInfo,
   ChatTimelineItem,
+  EngineKind,
   ModelOption,
 } from '@shared/transport/protocol.ts';
 import {
@@ -29,7 +30,8 @@ import {
 } from './chat-attention-notifications.service.ts';
 import { MODELS, type ModelsClient } from './models.client.ts';
 import { TAB_MODEL, TabModels } from './tab-models.ts';
-import { TAB_FOLDER, TAB_FOLDERS, TabFolders } from './tab-folders.ts';
+import { TAB_IDENTITIES, TAB_IDENTITY } from './tab-identity.ts';
+import { tabIdentityFor } from '../../test/tab-identity.ts';
 import { CHAT_SESSIONS, type ChatSessions } from './chat-sessions.service.ts';
 import { LEEBOARD, type LeeboardClient } from './leeboard-panel/leeboard.client.ts';
 import { ChatPanel } from './ChatPanel.tsx';
@@ -151,6 +153,8 @@ function renderChat(
   history: ChatHistory = {},
   leeboard: Partial<LeeboardClient> = {},
   listModels: () => Promise<ModelOption[]> = () => Promise.resolve(models),
+  /** The tab's engine, as its slot says. */
+  kind: EngineKind = 'pi',
 ) {
   const sink: ChatSink = {
     opts: null,
@@ -179,9 +183,9 @@ function renderChat(
   container.registerInstance(PROMPT_LIBRARY, new PromptLibraryService(new MemoryStorageAdapter()));
   container.registerInstance(INPUT_HISTORY, new InputHistoryService(new MemoryStorageAdapter()));
   container.registerInstance(TAB_MODEL, new TabModels(new MemoryStorageAdapter()).forTab('main', () => null));
-  const folders = new TabFolders(new MemoryStorageAdapter());
-  container.registerInstance(TAB_FOLDER, folders.forTab('main'));
-  container.registerInstance(TAB_FOLDERS, folders);
+  const { identities, identity } = tabIdentityFor('main', { kind });
+  container.registerInstance(TAB_IDENTITY, identity);
+  container.registerInstance(TAB_IDENTITIES, identities);
   // The window's tabs, as far as the Leeboard panel listens: no turn ends here unless a test says so.
   container.registerInstance(CHAT_SESSIONS, { subscribeActivity: () => () => undefined } as unknown as ChatSessions);
   container.registerInstance(MODELS, {
@@ -678,12 +682,12 @@ describe('ChatPanel', () => {
     expect(screen.queryByText(/no pi model configured/)).not.toBeInTheDocument();
   });
 
-  it('names Claude, not pi, when the engine serves Claude Code\'s models', async () => {
+  it('names Claude, not pi, on a Claude tab', async () => {
     const user = userEvent.setup();
     const claude: ModelOption[] = [
       { provider: 'claude-code', id: 'haiku', name: 'Haiku', thinkingLevels: [], input: ['text', 'image'] },
     ];
-    renderChat('pong', claude);
+    renderChat('pong', claude, false, {}, {}, undefined, 'claude-code');
 
     // Nothing picked: Claude Code's own default, not pi's default model.
     expect(await screen.findByText('speak to the runtime — Claude is driving default')).toBeInTheDocument();
@@ -693,6 +697,12 @@ describe('ChatPanel', () => {
 
     expect(screen.getByRole('article', { name: 'Message from Claude' })).toHaveTextContent('CLAUDE · DEFAULT');
     expect(screen.queryByRole('article', { name: 'Message from pi' })).toBeNull();
+  });
+
+  it('labels a Claude tab Claude before its model list has loaded', async () => {
+    renderChat('pong', [], false, {}, {}, () => new Promise<ModelOption[]>(() => undefined), 'claude-code');
+
+    expect(await screen.findByText('speak to the runtime — Claude is driving default')).toBeInTheDocument();
   });
 
   it('breaks a long unbroken token instead of widening the row', async () => {

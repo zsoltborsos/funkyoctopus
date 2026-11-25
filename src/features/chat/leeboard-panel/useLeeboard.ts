@@ -12,7 +12,7 @@ import type {
 } from '@shared/transport/protocol.ts';
 import { CHAT_SESSION } from '../chat-session.service.ts';
 import { CHAT_SESSIONS } from '../chat-sessions.service.ts';
-import { useTabFolder } from '../useTabFolder.ts';
+import { useTabIdentity } from '../useTabIdentity.ts';
 import { LEEBOARD } from './leeboard.client.ts';
 
 export interface UseLeeboard {
@@ -58,7 +58,7 @@ export function useLeeboard(): UseLeeboard {
   const leeboard = useService(LEEBOARD);
   const chat = useService(CHAT_SESSION);
   const tabs = useService(CHAT_SESSIONS);
-  const folder = useTabFolder().folder?.path ?? null;
+  const folder = useTabIdentity().folder;
   const sessionCwd = useSyncExternalStore(chat.subscribe, () => chat.getSnapshot().activeSession?.cwd ?? null);
   const sessionId = useSyncExternalStore(chat.subscribe, () => chat.getSnapshot().activeSession?.id ?? null);
   const [round, setRound] = useState(0);

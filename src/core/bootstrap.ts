@@ -8,7 +8,7 @@ import { CHAT_ORCHESTRATOR, ChatOrchestrator } from '@features/chat/chat-orchest
 import { CHAT_SESSION, ChatSession } from '@features/chat/chat-session.service.ts';
 import { CHAT_SESSIONS, ChatSessions } from '@features/chat/chat-sessions.service.ts';
 import { TAB_MODEL, TAB_MODELS, TabModels } from '@features/chat/tab-models.ts';
-import { TAB_FOLDER, TAB_FOLDERS, TabFolders } from '@features/chat/tab-folders.ts';
+import { TAB_IDENTITIES, TAB_IDENTITY, TabIdentities } from '@features/chat/tab-identity.ts';
 import {
   CHAT_ATTENTION_NOTIFICATIONS,
   ChatAttentionNotifications,
@@ -49,7 +49,9 @@ export function registerServices(c: Container): void {
     (c) => new ChatAttentionNotifications(c.resolve(PREFERENCES)),
   );
   c.register(TAB_MODELS, () => new TabModels(storage));
-  c.register(TAB_FOLDERS, () => new TabFolders(storage));
+  c.register(TAB_IDENTITIES, () => new TabIdentities());
+  // One model list for every tab; each tab filters it by its engine.
+  c.register(MODELS, (c) => new ModelsClient(c.resolve(TRANSPORT)));
   // Chat tabs (T2.2): the chat services live in each tab's scope, never in the
   // app's container, so nothing can talk to a chat without naming its tab. The
   // views resolve them from the shown tab's scope (ActiveChatScope).
@@ -57,7 +59,7 @@ export function registerServices(c: Container): void {
     const transport = c.resolve(TRANSPORT);
     const attention = c.resolve(CHAT_ATTENTION_NOTIFICATIONS);
     const tabModels = c.resolve(TAB_MODELS);
-    const tabFolders = c.resolve(TAB_FOLDERS);
+    const identities = c.resolve(TAB_IDENTITIES);
     return new ChatSessions(
       transport,
       (chatId, hooks) => {
@@ -66,15 +68,21 @@ export function registerServices(c: Container): void {
         const session = new ChatSession(orchestrator, transport, crypto.randomUUID(), attention, hooks.focusHolder);
         scope.registerInstance(CHAT_ORCHESTRATOR, orchestrator);
         scope.registerInstance(CHAT_SESSION, session);
-        scope.registerInstance(MODELS, new ModelsClient(transport, chatId));
         scope.registerInstance(LEEBOARD, new LeeboardClient(transport, chatId));
         scope.registerInstance(TAB_MODEL, tabModels.forTab(chatId, hooks.kind));
-        scope.registerInstance(TAB_FOLDER, tabFolders.forTab(chatId));
+        scope.registerInstance(
+          TAB_IDENTITY,
+          identities.forTab(chatId, {
+            move: (folder) => session.setRoot(folder),
+            // The history follows the folder the tab shows.
+            onFolder: (folder) => void session.followRoot(folder).catch(() => undefined),
+          }),
+        );
         return { session, scope };
       },
       // Which tab a window shows is that window's own, kept across its reloads.
       new LocalStorageAdapter(sessionStorage),
-      [tabModels, tabFolders],
+      [tabModels, identities],
     );
   });
   c.register(WORKFLOW, (c) => new WorkflowClient(c.resolve(TRANSPORT)));

@@ -29,7 +29,7 @@ import { INPUT_HISTORY, InputHistoryService } from './input-history.ts';
 import { MODELS, ModelsClient } from './models.client.ts';
 import { LEEBOARD, LeeboardClient } from './leeboard-panel/leeboard.client.ts';
 import { TAB_MODEL, TabModels } from './tab-models.ts';
-import { TAB_FOLDER, TAB_FOLDERS, TabFolders } from './tab-folders.ts';
+import { TAB_IDENTITIES, TAB_IDENTITY, TabIdentities } from './tab-identity.ts';
 
 const MODEL_LIST: ModelOption[] = [
   { provider: 'opencode-go', id: 'flash', name: 'Flash', input: ['text'], thinkingLevels: [] },
@@ -102,6 +102,9 @@ class FakeSidecar {
           return Promise.resolve(null);
         case 'chat.transcript':
           return Promise.resolve(this.transcripts[chatId] ?? []);
+        // Re-rooting resumes the folder's chat: here, the slot's own.
+        case 'chat.setRoot':
+          return Promise.resolve(this.transcripts[chatId] ?? []);
         case 'chat.open':
           return Promise.resolve({ items: [] });
         case 'chat.slots':
@@ -109,7 +112,7 @@ class FakeSidecar {
         case 'models.list':
           return Promise.resolve(MODEL_LIST);
         case 'chat.create': {
-          const created = slot(`n${this.slots.length}`, params.kind as EngineKind);
+          const created = slot(`n${this.slots.length}`, params.kind as EngineKind, { root: (params.root as string | null) ?? null });
           this.slots = [...this.slots, created];
           return Promise.resolve(created);
         }
@@ -208,8 +211,9 @@ function setup(sidecar = new FakeSidecar(), storage = new MemoryStorageAdapter()
     dismiss: () => undefined,
   } as unknown as AwayDigest);
   const tabModels = new TabModels(storage);
-  const tabFolders = new TabFolders(storage);
-  root.registerInstance(TAB_FOLDERS, tabFolders);
+  const identities = new TabIdentities();
+  root.registerInstance(TAB_IDENTITIES, identities);
+  root.registerInstance(MODELS, new ModelsClient(sidecar as never));
   const transport = sidecar as never;
   // As bootstrap wires a tab: every chat service in the tab's own scope.
   const tabs = new ChatSessions(
@@ -220,14 +224,19 @@ function setup(sidecar = new FakeSidecar(), storage = new MemoryStorageAdapter()
       const session = new ChatSession(orchestrator, transport, `window-${chatId}`, attention, hooks.focusHolder);
       scope.registerInstance(CHAT_ORCHESTRATOR, orchestrator);
       scope.registerInstance(CHAT_SESSION, session);
-      scope.registerInstance(MODELS, new ModelsClient(transport, chatId));
       scope.registerInstance(LEEBOARD, new LeeboardClient(transport, chatId));
       scope.registerInstance(TAB_MODEL, tabModels.forTab(chatId, hooks.kind));
-      scope.registerInstance(TAB_FOLDER, tabFolders.forTab(chatId));
+      scope.registerInstance(
+        TAB_IDENTITY,
+        identities.forTab(chatId, {
+          move: (folder) => session.setRoot(folder),
+          onFolder: (folder) => void session.followRoot(folder).catch(() => undefined),
+        }),
+      );
       return { session, scope };
     },
     new MemoryStorageAdapter(),
-    [tabModels, tabFolders],
+    [tabModels, identities],
   );
   root.registerInstance(CHAT_SESSIONS, tabs);
   const { unmount } = render(
@@ -243,7 +252,9 @@ function setup(sidecar = new FakeSidecar(), storage = new MemoryStorageAdapter()
   );
   sidecar.slotsEvent({ kind: 'slots', slots: sidecar.slots });
   const tab = (name: RegExp) => screen.getByRole('tab', { name });
-  return { sidecar, tabs, preferences, tab, storage, unmount, tabFolders };
+  /** The sidecar reports `main` in a folder. */
+  const mainIn = (root: string | null) => sidecar.slotsEvent({ kind: 'slot-state', slot: { ...(sidecar.slots[0] ?? slot('main')), root } });
+  return { sidecar, tabs, preferences, tab, storage, unmount, mainIn };
 }
 
 const selected = () => screen.getAllByRole('tab').find((tab) => tab.getAttribute('aria-selected') === 'true');
@@ -409,11 +420,9 @@ describe('ChatView: per-tab composer', () => {
 });
 
 describe('ChatView: per-tab folder', () => {
-  const FO = { id: '/work/fo', name: 'fo', path: '/work/fo', envTier: 'normal' as const };
-
   it('each tab shows its own folder; a new tab starts in the shown tab’s, and an empty tab still names itself', async () => {
-    const { sidecar, tab, tabFolders } = setup();
-    act(() => tabFolders.forTab('main').set(FO));
+    const { sidecar, tab, mainIn } = setup();
+    mainIn('/work/fo');
     expect(await screen.findByText('PROJECT · /work/fo · TOOLS ON')).toBeInTheDocument();
 
     await userEvent.click(tab(/^second tab/));
@@ -503,8 +512,8 @@ describe('ChatView: per-tab model', () => {
 
 describe('ChatView: new and closed tabs', () => {
   it('the ＋ menu opens a pi or a Claude Code tab in the shown folder, and shows it', async () => {
-    const { sidecar, tabFolders } = setup();
-    act(() => tabFolders.forTab('main').set({ id: '/work/fo', name: 'fo', path: '/work/fo', envTier: 'normal' }));
+    const { sidecar, mainIn } = setup();
+    mainIn('/work/fo');
     await userEvent.click(screen.getByRole('button', { name: 'New tab' }));
     const menu = screen.getByRole('menu', { name: 'New tab' });
     expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['πpi tab', '✻Claude tab']);

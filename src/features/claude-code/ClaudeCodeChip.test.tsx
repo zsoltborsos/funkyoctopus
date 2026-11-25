@@ -2,7 +2,8 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Container } from '@core/container/container.ts';
-import { TAB_FOLDER, TabFolders } from '@features/chat/tab-folders.ts';
+import { TAB_IDENTITY } from '@features/chat/tab-identity.ts';
+import { tabIdentityFor } from '../../test/tab-identity.ts';
 import { ContainerProvider } from '@core/container/ContainerContext.tsx';
 import { MemoryStorageAdapter } from '@shared/storage/memory-storage.adapter.ts';
 import { PREFERENCES, PreferencesService } from '@features/settings/preferences.service.ts';
@@ -72,12 +73,11 @@ function renderChip({ status = okStatus(), statuses, sessions = recentRows(), ro
   };
   const preferences = new PreferencesService(new MemoryStorageAdapter());
   // The shown chat tab's folder scopes the recent sessions.
-  const folder = new TabFolders(new MemoryStorageAdapter()).forTab('main');
-  if (root !== null) folder.set({ id: root, name: 'alpha', path: root, envTier: 'normal' });
+  const { identity } = tabIdentityFor('main', { folder: root });
   const container = new Container();
   container.registerInstance(CLAUDE_CODE, claude as never);
   container.registerInstance(PREFERENCES, preferences);
-  container.registerInstance(TAB_FOLDER, folder);
+  container.registerInstance(TAB_IDENTITY, identity);
   const view = render(
     <ContainerProvider container={container}>
       <ClaudeCodeChip connected={connected} />

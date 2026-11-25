@@ -3,7 +3,6 @@ import { sessionRefOf, type HelmraiserReworkResult, type HelmraiserRunReview, ty
 import { useService } from '@core/container/useService.ts';
 import { useShell } from '@core/shell/useShell.ts';
 import { CHAT_SESSIONS } from '@features/chat/chat-sessions.service.ts';
-import { TAB_FOLDERS, folderProject } from '@features/chat/tab-folders.ts';
 import { CHAT_ORCHESTRATOR } from '@features/chat/chat-orchestrator.client.ts';
 import { WORKFLOW } from './workflow.client.ts';
 import type { JobsApi } from './useJobs.ts';
@@ -55,7 +54,6 @@ export function AwaitingRow({ row, jobs, busy, onPlanApproved, onReworked }: {
   onReworked: (result: HelmraiserReworkResult) => void;
 }) {
   const chatTabs = useService(CHAT_SESSIONS);
-  const folders = useService(TAB_FOLDERS);
   // One Helmraiser chat navigation at a time, window-wide, whichever tab is shown.
   const navigation = chatTabs.reviewNavigation;
   const reviewNavigationPending = useSyncExternalStore(navigation.subscribe, navigation.isPending);
@@ -151,10 +149,7 @@ export function AwaitingRow({ row, jobs, busy, onPlanApproved, onReworked }: {
       // A new tab in the worktree, so no tab's conversation is replaced: on the
       // engine of the chat the run came from, pi otherwise.
       const engine = (kind === 'fo' && originSession && sessionRefOf(originSession)?.engine) || 'pi';
-      const worktree = row.worktree;
-      const opened = await chatTabs.create(engine, worktree, (chatId) =>
-        folders.forTab(chatId).set(folderProject(worktree)),
-      );
+      const opened = await chatTabs.create(engine, row.worktree);
       composeInChat(prompt, opened);
     } catch (error) {
       setChatError(error instanceof Error ? error.message : String(error));

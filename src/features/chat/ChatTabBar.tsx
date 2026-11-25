@@ -7,9 +7,9 @@ import { CHAT_SESSIONS, type ChatTab } from './chat-sessions.service.ts';
 import { describeTab, ENGINES, GLYPH } from './engines.ts';
 import { newTabShortcut, tabCycleShortcut, tabJumpShortcut } from './shortcuts.ts';
 import { useShell } from '@core/shell/useShell.ts';
+import { BusyMarker } from '@core/shell/BusyMarker.tsx';
 import { useClickOutside } from './useClickOutside.ts';
-import { TAB_FOLDERS } from './tab-folders.ts';
-import { useTabFolder } from './useTabFolder.ts';
+import { useTabIdentity } from './useTabIdentity.ts';
 
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
@@ -39,8 +39,7 @@ export function ChatTabBar() {
     failure,
     closedElsewhere,
   } = useSyncExternalStore(tabs.subscribe, tabs.getSnapshot);
-  const { folder } = useTabFolder();
-  const folders = useService(TAB_FOLDERS);
+  const { folder } = useTabIdentity();
   const [menuOpen, setMenuOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { hasUnsent, moveComposer, discardComposer } = useShell();
@@ -63,9 +62,7 @@ export function ChatTabBar() {
     setMenuOpen(false);
     setError(null);
     // A new tab starts in the shown tab's folder, and keeps it as its own.
-    void tabs
-      .create(kind, folder?.path ?? null, (chatId) => folders.forTab(chatId).set(folder))
-      .catch((e: unknown) => setError(messageOf(e)));
+    void tabs.create(kind, folder).catch((e: unknown) => setError(messageOf(e)));
   };
 
   const close = (tab: ChatTab, confirmed: { busy: boolean } | null = null): void => {
@@ -163,10 +160,7 @@ export function ChatTabBar() {
                     </span>
                   )}
                   {tab.busy ? (
-                    <span
-                      aria-hidden="true"
-                      className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-accent"
-                    />
+                    <BusyMarker />
                   ) : (
                     tab.unread && (
                       <span

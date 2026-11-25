@@ -3,7 +3,6 @@ import { act, cleanup, render, screen, waitFor, within } from '@testing-library/
 import userEvent from '@testing-library/user-event';
 import { Container } from '@core/container/container.ts';
 import { ContainerProvider } from '@core/container/ContainerContext.tsx';
-import { MemoryStorageAdapter } from '@shared/storage/memory-storage.adapter.ts';
 import { ShellContext } from '@core/shell/shell-context.ts';
 import type { ShellState } from '@core/shell/shell.types.ts';
 import type {
@@ -17,7 +16,8 @@ import type {
   LeeboardReviewResult,
   LeeboardShowResult,
 } from '@shared/transport/protocol.ts';
-import { TAB_FOLDER, TAB_FOLDERS, TabFolders } from '../tab-folders.ts';
+import { TAB_IDENTITIES, TAB_IDENTITY } from '../tab-identity.ts';
+import { tabIdentityFor } from '../../../test/tab-identity.ts';
 import { CHAT_SESSION, type ChatLiveActivity, type ChatSession } from '../chat-session.service.ts';
 import { CHAT_SESSIONS, type ChatSessions } from '../chat-sessions.service.ts';
 import { LEEBOARD, type LeeboardClient } from './leeboard.client.ts';
@@ -91,10 +91,10 @@ function mount(
   holds?: LeeboardHoldsResult,
 ) {
   const container = new Container();
-  const allFolders = new TabFolders(new MemoryStorageAdapter());
-  const folders = allFolders.forTab('main');
-  container.registerInstance(TAB_FOLDER, folders);
-  container.registerInstance(TAB_FOLDERS, allFolders);
+  // The tab's folder, as its slot reports it.
+  const { identities, identity, moveTo } = tabIdentityFor('main');
+  container.registerInstance(TAB_IDENTITY, identity);
+  container.registerInstance(TAB_IDENTITIES, identities);
   // The window's tabs, as far as the panel uses them: turn endings, showing a tab, opening one.
   const activity = new Set<(activity: ChatLiveActivity) => void>();
   const tabs = {
@@ -103,10 +103,7 @@ function mount(
       return () => activity.delete(listener);
     },
     activate: vi.fn((chatId: string) => chatId !== 'gone'),
-    create: vi.fn((_kind: EngineKind, _root: string | null, prepare?: (chatId: string) => void) => {
-      prepare?.('n1');
-      return Promise.resolve('n1');
-    }),
+    create: vi.fn((_kind: EngineKind, _root: string | null) => Promise.resolve('n1')),
   };
   container.registerInstance(CHAT_SESSIONS, tabs as unknown as ChatSessions);
   const emit = (event: ChatLiveActivity) => activity.forEach((listener) => listener(event));
@@ -172,7 +169,7 @@ function mount(
   const spine = () => screen.getByRole('navigation', { name: 'Leeboard' });
   const pane = () => screen.getByRole('complementary', { name: 'Leeboard detail' });
   const open = (label: string) => userEvent.click(within(spine()).getByRole('button', { name: label }));
-  return { asked, readReview, spine, pane, open, folders, allFolders, moveSession, tabs, emit, composed, send };
+  return { asked, readReview, spine, pane, open, moveTo, moveSession, tabs, emit, composed, send };
 }
 
 describe('LeeboardPanel: the spine', () => {
@@ -238,7 +235,7 @@ describe('LeeboardPanel: content', () => {
   });
 
   it.each(['pi', 'claude-code'] as const)('reviews with an agent in a global %s tab, focused and unsent, without any extra Leeboard reads', async (kind) => {
-    const { open, pane, tabs, composed, asked, send, readReview, allFolders } = mount(undefined, DIGEST);
+    const { open, pane, tabs, composed, asked, send, readReview } = mount(undefined, DIGEST);
     await open('Digest');
     expect(await within(pane()).findByText(/The agent marks it seen only when you say so/)).toHaveTextContent(
       'Peek only: reading it here marks nothing seen. The agent marks it seen only when you say so.',
@@ -253,7 +250,6 @@ describe('LeeboardPanel: content', () => {
       { text: reviewPrompt({ new: 3, changed: 1, closed: 2 }), chatId: 'n1', options: { focus: true, append: true } },
     ]));
     expect(tabs.create.mock.calls).toEqual([[kind, null]]);
-    expect(allFolders.forTab('n1').get()).toBeNull();
     expect(send).not.toHaveBeenCalled();
     expect(asked.shown).toEqual([]);
     expect(readReview).toHaveBeenCalledTimes(1);
@@ -504,7 +500,7 @@ describe('LeeboardPanel: reading an entry', () => {
 
 describe('LeeboardPanel: when it asks', () => {
   it('asks once on mount, again on refresh, and again when the tab’s folder changes — never on its own', async () => {
-    const { asked, spine, open, pane, folders } = mount([{ brief: FULL }, { brief: brief({ project: 'alpha' }) }]);
+    const { asked, spine, open, pane, moveTo } = mount([{ brief: FULL }, { brief: brief({ project: 'alpha' }) }]);
     await waitFor(() => expect(asked).toMatchObject({ brief: 1, review: 1, open: 1, asked: 1, holds: 1 }));
 
     await userEvent.click(within(spine()).getByRole('button', { name: 'Refresh Leeboard' }));
@@ -512,7 +508,7 @@ describe('LeeboardPanel: when it asks', () => {
     await open('Inbox');
     expect(within(pane()).getByRole('banner')).toHaveTextContent('project alpha');
 
-    act(() => folders.set({ id: '/work/alpha', name: 'alpha', path: '/work/alpha', envTier: 'normal' }));
+    act(() => moveTo('/work/alpha'));
     await waitFor(() => expect(asked).toMatchObject({ brief: 3, review: 3, open: 3, asked: 3, holds: 3 }));
   });
 
@@ -596,13 +592,13 @@ describe('LeeboardPanel: take it (T3 L5)', () => {
 
   it("opens a tab of the chosen engine in the project's folder, then prefills there", async () => {
     const routed = { open: [routedRow('request-fix-login-bb22', 'Fix the login', 'project:alpha', null, '/work/alpha')] };
-    const { open, pane, composed, tabs, allFolders } = mount([{ brief: FULL }], NO_REVIEW, undefined, routed);
+    const { open, pane, composed, tabs } = mount([{ brief: FULL }], NO_REVIEW, undefined, routed);
     await open('Inbox');
     await userEvent.click(await within(pane()).findByRole('button', { name: 'open a alpha tab ▾' }));
     await userEvent.click(within(pane()).getByRole('menuitem', { name: /Claude tab/ }));
     await waitFor(() => expect(composed).toHaveLength(1));
-    expect(tabs.create).toHaveBeenCalledWith('claude-code', '/work/alpha', expect.any(Function));
-    expect(allFolders.forTab('n1').get()).toMatchObject({ name: 'alpha', path: '/work/alpha' });
+    // The new tab's folder is its slot's: `chat.create` gave it one.
+    expect(tabs.create).toHaveBeenCalledWith('claude-code', '/work/alpha');
     expect(composed[0]).toMatchObject({ chatId: 'n1', options: { focus: true, append: true } });
   });
 

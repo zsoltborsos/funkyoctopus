@@ -3,6 +3,7 @@ import type { ChatTimelineItem } from '@shared/transport/protocol.ts';
 import {
   COMPACT_NOTICE,
   IDLE_TURN,
+  SWITCH_NOTICE,
   TURN_NOTICE,
   reduceTurn,
   turnView,
@@ -27,6 +28,9 @@ const cancel = { type: 'cancel' } as const;
 const compacts = { type: 'compact-started' } as const;
 const compacted = { type: 'compact-ended' } as const;
 const forgotten = { type: 'foreign-forgotten' } as const;
+const switches = { type: 'switch-started' } as const;
+const switched = { type: 'switch-ended' } as const;
+const switchFailed = { type: 'switch-ended', failed: true } as const;
 
 /** One readable word per effect, so a row's expectations fit on a line. */
 const label = (effect: TurnEffect): string => {
@@ -187,6 +191,41 @@ describe('turn state: compaction', () => {
     }],
     ['a failed one frees the chat the same way', {
       events: [compacts, compacted, reloaded], busy: false, notice: null, queued: [], effects: ['reload', 'show-transcript'],
+    }],
+  ])('%s', (_name, row) => {
+    expect(play(row.events)).toMatchObject({ busy: row.busy, notice: row.notice, queued: row.queued, effects: row.effects });
+  });
+});
+
+describe('turn state: a folder switch (decision 16)', () => {
+  it.each<[string, Row]>([
+    ['holds the chat with its own notice: Enter queues', {
+      events: [switches, enqueue('b')], busy: true, notice: SWITCH_NOTICE, queued: ['b'], effects: [],
+    }],
+    ['sends what queued meanwhile once it lands, in the new folder', {
+      events: [switches, enqueue('b'), enqueue('c'), switched],
+      busy: true, notice: null, queued: ['c'], effects: ['start b'],
+    }],
+    ['frees the chat when it lands with nothing queued', {
+      events: [switches, switched], busy: false, notice: null, queued: [], effects: [],
+    }],
+    ['hands the queue back when it fails, as STOP does', {
+      events: [switches, enqueue('b'), enqueue('c'), switchFailed],
+      busy: false, notice: null, queued: [], effects: ['hand-back b,c'],
+    }],
+    ['hands back what was queued for the conversation it leaves', {
+      events: [own, enqueue('a'), switches, enqueue('b')],
+      busy: true, notice: SWITCH_NOTICE, queued: ['b'], effects: ['hand-back a'],
+    }],
+    ['cannot be stopped', {
+      events: [switches, enqueue('b'), cancel], busy: true, notice: SWITCH_NOTICE, queued: ['b'], effects: [],
+    }],
+    ['starts turn tracking afresh when it lands: the old conversation’s foreign turn is not waited on', {
+      events: [starts('cli-1'), switches, switched], busy: false, notice: null, queued: [], effects: [],
+    }],
+    ['re-reads a foreign turn that ended meanwhile when it fails, in the folder the tab stayed in', {
+      events: [starts('cli-1'), switches, ends('cli-1'), switchFailed],
+      busy: true, notice: null, queued: [], effects: ['drop-agent-partial', 'reload'],
     }],
   ])('%s', (_name, row) => {
     expect(play(row.events)).toMatchObject({ busy: row.busy, notice: row.notice, queued: row.queued, effects: row.effects });

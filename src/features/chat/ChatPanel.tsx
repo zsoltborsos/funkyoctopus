@@ -10,6 +10,7 @@ import {
   type KeyboardEvent,
 } from 'react';
 import { useShell } from '@core/shell/useShell.ts';
+import { BusyMarker } from '@core/shell/BusyMarker.tsx';
 import { usePreferences } from '@features/settings/usePreferences.ts';
 import { usePromptLibrary } from '@features/prompts/usePromptLibrary.ts';
 import type { ModelRef } from '@features/settings/preferences.types.ts';
@@ -29,7 +30,7 @@ import { useStickToBottom } from './useStickToBottom.ts';
 import { useService } from '@core/container/useService.ts';
 import { CHAT_ORCHESTRATOR } from './chat-orchestrator.client.ts';
 import { TAB_MODEL } from './tab-models.ts';
-import { useTabFolder } from './useTabFolder.ts';
+import { useTabIdentity } from './useTabIdentity.ts';
 import { isJumpToLatestShortcut, isNewChatShortcut, isStopShortcut } from './shortcuts.ts';
 import { useComposerHistory } from './useComposerHistory.ts';
 import { useSlashCommands } from './useSlashCommands.ts';
@@ -154,10 +155,10 @@ export function ChatPanel() {
   // The sidecar's global root, for the no-project footer line.
   const orchestrator = useService(CHAT_ORCHESTRATOR);
   const [globalRoot, setGlobalRoot] = useState(knownGlobalRoot);
-  // The tab's own working folder (null is Global).
-  const { folder } = useTabFolder();
+  // The tab's own working folder (null is Global) and engine.
+  const { folder, kind } = useTabIdentity();
   const barTitle = activeSession?.title ?? 'untitled chat';
-  const barCwd = activeSession?.cwd ?? folder?.path ?? globalRoot;
+  const barCwd = activeSession?.cwd ?? folder ?? globalRoot;
   useEffect(() => {
     let live = true;
     void orchestrator
@@ -187,9 +188,8 @@ export function ChatPanel() {
   const chatModel = selectedOption || models.length === 0 ? pick.model : null;
   const effortLevels = selectedOption?.thinkingLevels ?? [];
   // No explicit choice means the composer is on the sidecar's default route, which
-  // the sidecar marks in the list. Who answers (pi or Claude Code) follows from
-  // what the sidecar's engine serves.
-  const agent = chatAgent(models, chatModel);
+  // the sidecar marks in the list. Who answers (pi or Claude Code) is the tab's engine.
+  const agent = chatAgent(kind, models, chatModel);
   const liveModel = agent.model;
   // "None configured" is only true to say of a list that was read.
   const noPiModel = liveModel === null && !modelsLoading && modelsError === null;
@@ -630,7 +630,7 @@ export function ChatPanel() {
       <div className="border-t border-border p-3">
         <p className="mb-2 font-mono text-xs text-muted">
           {folder
-            ? `PROJECT · ${folder.path} · TOOLS ON`
+            ? `PROJECT · ${folder} · TOOLS ON`
             : `GLOBAL · ${globalRoot || 'workspace'} · TOOLS ON`}
         </p>
         <CrewStrip agents={activeCrew} unread={crewUnread} />
@@ -773,8 +773,12 @@ export function ChatPanel() {
               ))}
             </ul>
           )}
-          {(turnNotice ?? notice) && (
-            <p className="font-mono text-xs text-text">{turnNotice ?? notice}</p>
+          {turnNotice ? (
+            <p className="font-mono text-xs text-text">
+              <BusyMarker label={turnNotice} />
+            </p>
+          ) : (
+            notice && <p className="font-mono text-xs text-text">{notice}</p>
           )}
           {!routeTakesImages && chatAttachments.some((a) => a.kind === 'image') && (
             <p role="alert" className="font-mono text-xs text-attention">

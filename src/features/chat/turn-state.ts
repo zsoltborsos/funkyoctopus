@@ -4,8 +4,8 @@ import type { ChatTurnOptions } from './chat-orchestrator.client.ts';
 /**
  * A chat tab's turn lifecycle, as one pure reducer.
  *
- * Who holds the shared chat: this tab's own turn or `/compact`, other
- * clients' turns, or a transcript reload that has to settle first. It also
+ * Who holds the shared chat: this tab's own turn, `/compact` or folder
+ * switch, other clients' turns, or a transcript reload that has to settle first. It also
  * holds the messages queued behind them (decision 10). `ChatSession` feeds it
  * events from its streams and runs the effects it returns. Whether the chat is
  * busy, and the notice it shows, are derived here (`turnView`) and nowhere else.
@@ -15,6 +15,8 @@ import type { ChatTurnOptions } from './chat-orchestrator.client.ts';
 export const TURN_NOTICE = 'another client is running a turn';
 /** Shown while this tab's `/compact` runs: the sidecar call has no way to stop it. */
 export const COMPACT_NOTICE = 'compacting the conversation… (it cannot be stopped from here)';
+/** Shown while this tab's folder pick waits on `chat.setRoot` (decision 16). */
+export const SWITCH_NOTICE = 'switching folder…';
 
 /** A message typed while a turn was streaming, waiting for its own turn. */
 export interface QueuedMessage {
@@ -31,8 +33,11 @@ export interface QueuedMessage {
 export type TurnOrigin = string | null;
 
 export interface TurnState {
-  /** This tab's own hold on the chat: a streaming turn, or its `/compact`, which cannot be cancelled. */
-  readonly local: 'idle' | 'turn' | 'compact';
+  /**
+   * This tab's own hold on the chat: a streaming turn, its `/compact`, or a
+   * folder switch. Neither of the last two can be cancelled.
+   */
+  readonly local: 'idle' | 'turn' | 'compact' | 'switch';
   /** Origins whose turn is open on the shared session. */
   readonly foreign: readonly TurnOrigin[];
   /** A foreign turn ended while this tab held the chat: re-read the transcript once that hold ends. */
@@ -76,6 +81,19 @@ export type TurnEvent =
   | { type: 'cancel' }
   | { type: 'compact-started' }
   | { type: 'compact-ended' }
+  /**
+   * A folder pick went to the sidecar. What was queued for the conversation
+   * the tab leaves goes back to the composer; what is typed meanwhile waits
+   * for the new one.
+   */
+  | { type: 'switch-started' }
+  /**
+   * The sidecar answered the pick. On success the tab is on the new folder's
+   * conversation: turn tracking starts from scratch and the queue sends there.
+   * On failure the tab stayed where it was and the queue goes back to the
+   * composer.
+   */
+  | { type: 'switch-ended'; failed?: boolean }
   /** The tab switched conversations: turn tracking starts from scratch and the queue is dropped. */
   | { type: 'reset' }
   /** Queue a message behind the turn that holds the chat. */
@@ -91,7 +109,7 @@ export type TurnEffect =
   | { kind: 'show-transcript'; transcript: ChatTimelineItem[] | null }
   /** A foreign turn ended under this tab's own turn: its live partial message must not stay on screen. */
   | { kind: 'drop-agent-partial' }
-  /** Queued messages the engine refused, for the composer to take back. */
+  /** Queued messages the engine refused, or a folder switch left behind, for the composer to take back. */
   | { kind: 'hand-back'; messages: QueuedMessage[] };
 
 /**
@@ -119,13 +137,15 @@ const isBusy = (state: TurnState): boolean =>
 /** The one place busy and the notice are decided. */
 export function turnView(state: TurnState): TurnView {
   const turnNotice =
-    state.foreign.length > 0
-      ? TURN_NOTICE
-      : state.local === 'compact' || state.held === 'compact'
-        ? COMPACT_NOTICE
-        : state.held === 'foreign'
-          ? TURN_NOTICE
-          : null;
+    state.local === 'switch'
+      ? SWITCH_NOTICE
+      : state.foreign.length > 0
+        ? TURN_NOTICE
+        : state.local === 'compact' || state.held === 'compact'
+          ? COMPACT_NOTICE
+          : state.held === 'foreign'
+            ? TURN_NOTICE
+            : null;
   return { busy: isBusy(state), turnNotice, queued: state.queue };
 }
 
@@ -172,7 +192,7 @@ export function reduceTurn(state: TurnState, event: TurnEvent): TurnStep {
       if (state.local !== 'idle') return { state: { ...state, reloadOwed: true }, effects: [] };
       return drain({ ...state, held: null }, [{ kind: 'show-transcript', transcript: event.transcript }]);
     case 'cancel':
-      if (state.local === 'compact') return { state, effects: [] };
+      if (state.local === 'compact' || state.local === 'switch') return { state, effects: [] };
       // Foreign turns are not this tab's to stop: they still hold the chat.
       return { state: { ...state, local: 'idle', reloadOwed: false, held: null, queue: [] }, effects: [] };
     case 'compact-started':
@@ -180,6 +200,19 @@ export function reduceTurn(state: TurnState, event: TurnEvent): TurnStep {
     case 'compact-ended':
       // The compacted conversation is shown, and the chat is freed, by the reload.
       return reload({ ...state, local: 'idle', held: 'compact' }, []);
+    case 'switch-started':
+      return {
+        state: { ...state, local: 'switch', queue: [] },
+        effects: state.queue.length > 0 ? [{ kind: 'hand-back', messages: state.queue }] : [],
+      };
+    case 'switch-ended': {
+      if (!event.failed) return drain({ ...IDLE_TURN, queue: state.queue }, []);
+      if (state.local !== 'switch') return { state, effects: [] };
+      const effects: TurnEffect[] = state.queue.length > 0 ? [{ kind: 'hand-back', messages: state.queue }] : [];
+      const next: TurnState = { ...state, local: 'idle', queue: [] };
+      // A foreign turn that ended meanwhile is re-read now, in the folder the tab stayed in.
+      return state.reloadOwed ? reload({ ...next, held: 'quiet' }, effects) : { state: next, effects };
+    }
     case 'reset':
       return { state: IDLE_TURN, effects: [] };
     case 'enqueue':

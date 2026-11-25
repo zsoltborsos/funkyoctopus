@@ -11,8 +11,7 @@ import { useService } from '@core/container/useService.ts';
 import { CHAT_ORCHESTRATOR, type ChatOrchestrator, type ChatTurnOptions } from '@features/chat/chat-orchestrator.client.ts';
 import { CHAT_SESSION, type ChatSession } from '@features/chat/chat-session.service.ts';
 import { TAB_MODEL, type TabModel } from '@features/chat/tab-models.ts';
-import { useTabFolder } from '@features/chat/useTabFolder.ts';
-import type { Project } from '@features/settings/preferences.types.ts';
+import { useTabIdentity } from '@features/chat/useTabIdentity.ts';
 import { NotInstalled } from '@core/transport/NotInstalled.tsx';
 import { WORKFLOW } from './workflow.client.ts';
 import { useJobs } from './useJobs.ts';
@@ -59,10 +58,10 @@ const intakeError = (error: unknown): { message: string; code?: string } => {
 const defaultProject = (
   known: ProjectOption[],
   chatFolder: string | undefined,
-  activeProject: { path: string } | null,
+  activeProject: string | null,
 ): string =>
   known.find((p) => p.path === chatFolder)?.path ??
-  known.find((p) => p.path === activeProject?.path)?.path ??
+  known.find((p) => p.path === activeProject)?.path ??
   known[0]?.path ?? '';
 
 /** One inline New-task flow: describe → propose → review → queue. */
@@ -95,7 +94,8 @@ interface ChatSource {
   session: ChatSession;
   orchestrator: ChatOrchestrator;
   tabModel: TabModel;
-  folder: Project | null;
+  /** The tab's folder; null is Global. */
+  folder: string | null;
 }
 
 /** What the tab shows under its header: the queue, or the dashboard of how runs went. */
@@ -111,7 +111,7 @@ export function JobsPanel() {
     session: useService(CHAT_SESSION),
     orchestrator,
     tabModel: useService(TAB_MODEL),
-    folder: useTabFolder().folder,
+    folder: useTabIdentity().folder,
   };
   // A NEW TASK flow belongs to the chat tab shown when it opened: FROM CHAT
   // reads that tab and the queued task records it, even if another is shown since.

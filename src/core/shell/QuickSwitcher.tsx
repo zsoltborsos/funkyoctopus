@@ -13,7 +13,8 @@ import { CHAT_SESSIONS } from '@features/chat/chat-sessions.service.ts';
 import { describeTab, ENGINES, GLYPH } from '@features/chat/engines.ts';
 import { ago, folderOf } from '@features/chat/session-label.ts';
 import { switcherShortcut } from '@features/chat/shortcuts.ts';
-import { TAB_FOLDERS } from '@features/chat/tab-folders.ts';
+import { TAB_IDENTITIES } from '@features/chat/tab-identity.ts';
+import { BusyMarker } from './BusyMarker.tsx';
 import {
   emphasise,
   filterEntries,
@@ -51,8 +52,8 @@ function SwitcherDialog({ onClose }: { onClose: () => void }) {
   const { view, setView } = useShell();
   const sessions = useService(CHAT_SESSIONS);
   const { tabs, activeChatId } = useSyncExternalStore(sessions.subscribe, sessions.getSnapshot);
-  const folders = useService(TAB_FOLDERS);
-  useSyncExternalStore(folders.subscribe, folders.getVersion);
+  const identities = useService(TAB_IDENTITIES);
+  useSyncExternalStore(identities.subscribe, identities.getVersion);
   const [query, setQuery] = useState('');
   const [cursor, setCursor] = useState(0);
   // Opening a stored chat takes the sidecar a moment: one at a time, and a refusal is shown in place.
@@ -78,7 +79,10 @@ function SwitcherDialog({ onClose }: { onClose: () => void }) {
     view,
     tabs,
     activeChatId,
-    (chatId) => folders.forTab(chatId).get()?.name ?? 'Global',
+    (chatId) => {
+      const folder = identities.get(chatId).folder;
+      return folder === null ? 'Global' : (folder.split('/').filter(Boolean).at(-1) ?? folder);
+    },
   );
   const storedResult = stored.phase === 'searching' || stored.phase === 'done' ? stored.result : null;
   const storedRows = storedResult ? storedEntries(storedResult.hits) : [];
@@ -380,10 +384,7 @@ function SwitcherRow({
         </span>
       )}
       {tab.busy ? (
-        <span
-          aria-hidden="true"
-          className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-accent"
-        />
+        <BusyMarker />
       ) : (
         tab.unread && (
           <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-special" />

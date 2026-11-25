@@ -3,7 +3,6 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Container } from '@core/container/container.ts';
 import { ContainerProvider } from '@core/container/ContainerContext.tsx';
-import { MemoryStorageAdapter } from '@shared/storage/memory-storage.adapter.ts';
 import type { ChatSearchHit, ChatSearchResult } from '@shared/transport/protocol.ts';
 import { CHAT_SEARCH, type ChatSearchClient } from '@features/chat/chat-search.client.ts';
 import {
@@ -11,7 +10,8 @@ import {
   type ChatSessionsSnapshot,
   type ChatTab,
 } from '@features/chat/chat-sessions.service.ts';
-import { TAB_FOLDERS, TabFolders } from '@features/chat/tab-folders.ts';
+import { TAB_IDENTITIES, TabIdentities } from '@features/chat/tab-identity.ts';
+import { slotInfo } from '../../test/tab-identity.ts';
 import { QuickSwitcher } from './QuickSwitcher.tsx';
 import { ShellProvider } from './ShellProvider.tsx';
 import { useShell } from './useShell.ts';
@@ -110,13 +110,12 @@ function Probe() {
 function setup(tabs: ChatTab[] = defaultTabs()) {
   const sessions = new FakeTabs(tabs);
   const search = new FakeSearch();
-  const folders = new TabFolders(new MemoryStorageAdapter());
-  folders
-    .forTab('b')
-    .set({ id: '/work/parser', name: 'parser-repo', path: '/work/parser', envTier: 'normal' });
+  // Each tab's folder, as its slot reports it.
+  const identities = new TabIdentities();
+  identities.follow(slotInfo('b', 'claude-code', '/work/parser-repo'));
   const container = new Container();
   container.registerInstance(CHAT_SESSIONS, sessions as never);
-  container.registerInstance(TAB_FOLDERS, folders);
+  container.registerInstance(TAB_IDENTITIES, identities);
   container.registerInstance(CHAT_SEARCH, search as unknown as ChatSearchClient);
   render(
     <ContainerProvider container={container}>

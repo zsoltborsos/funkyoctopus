@@ -4,7 +4,6 @@ import { useService } from '@core/container/useService.ts';
 import { useShell } from '@core/shell/useShell.ts';
 import { CHAT_ORCHESTRATOR } from '@features/chat/chat-orchestrator.client.ts';
 import { CHAT_SESSIONS } from '@features/chat/chat-sessions.service.ts';
-import { TAB_FOLDERS, folderProject } from '@features/chat/tab-folders.ts';
 import { WORKFLOW } from './workflow.client.ts';
 
 const discussDraftPrompt = (draft: HelmraiserScoutedDraft): string =>
@@ -52,7 +51,6 @@ export function ScoutedDrafts({
   const workflow = useService(WORKFLOW);
   const orchestrator = useService(CHAT_ORCHESTRATOR);
   const chatTabs = useService(CHAT_SESSIONS);
-  const folders = useService(TAB_FOLDERS);
   const navigation = chatTabs.reviewNavigation;
   const reviewNavigationPending = useSyncExternalStore(navigation.subscribe, navigation.isPending);
   const { composeInChat } = useShell();
@@ -133,10 +131,7 @@ export function ScoutedDrafts({
     patchRow(key, { pending: true, error: null });
     try {
       // A new pi tab in the draft's project, so no tab's conversation is replaced.
-      const project = draft.project;
-      const opened = await chatTabs.create('pi', project, (chatId) =>
-        folders.forTab(chatId).set(folderProject(project)),
-      );
+      const opened = await chatTabs.create('pi', draft.project);
       composeInChat(discussDraftPrompt(draft), opened);
     } catch (error) {
       patchRow(key, { error: errorText(error) });

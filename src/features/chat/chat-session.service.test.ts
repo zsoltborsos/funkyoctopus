@@ -11,6 +11,7 @@ import { PreferencesService } from '@features/settings/preferences.service.ts';
 import type { ChatOrchestrator } from './chat-orchestrator.client.ts';
 import { ChatAttentionNotifications } from './chat-attention-notifications.service.ts';
 import { ChatSession } from './chat-session.service.ts';
+import { SWITCH_NOTICE } from './turn-state.ts';
 
 interface FakeTransport {
   subscribe: Mock<(listener: () => void) => () => void>;
@@ -1323,21 +1324,19 @@ describe('ChatSession active session info', () => {
     messageCount: 1,
   };
 
-  it.each([
-    { cwd: '/another/project' },
-    { cwd: '/moved/project', movedFrom: '/old/project' },
-  ])('open scopes history to the confirmed effective cwd: $cwd', async (folder) => {
+  it('open shows the opened chat, and leaves the history’s folder to the tab’s slot (decision 16)', async () => {
     const orchestrator = fakeOrchestrator();
-    const opened = { ...info, ...folder };
+    const opened = { ...info, cwd: '/moved/project', movedFrom: '/old/project' };
     const messages: ChatTimelineItem[] = [
       { id: 'original', role: 'user', steps: [{ kind: 'text', text: 'queued here' }], createdAt: 0 },
     ];
     orchestrator.openChat.mockResolvedValue({ items: messages });
     orchestrator.currentChat.mockResolvedValue(opened);
     const session = new ChatSession(orchestrator as unknown as ChatOrchestrator);
+    await session.followRoot('/w/proj');
     await session.openChat(info.path);
     expect(orchestrator.openChat).toHaveBeenCalledWith(info.path, expect.any(String));
-    expect(orchestrator.listChats).toHaveBeenCalledWith(folder.cwd);
+    expect(orchestrator.listChats).toHaveBeenLastCalledWith('/w/proj');
     expect(session.getSnapshot()).toMatchObject({
       activeSessionPath: info.path, activeSession: opened, messages,
     });
@@ -1350,7 +1349,8 @@ describe('ChatSession active session info', () => {
     const orchestrator = fakeOrchestrator();
     orchestrator.currentChat.mockResolvedValue(info);
     const session = new ChatSession(orchestrator as unknown as ChatOrchestrator);
-    await session.setRoot(info.cwd);
+    await session.followRoot(info.cwd);
+    await session.refresh();
     const before = session.getSnapshot();
     orchestrator.currentChat.mockClear();
     orchestrator.listChats.mockClear();
@@ -1626,5 +1626,88 @@ describe('ChatSession compact (T2.4b)', () => {
     const session = new ChatSession({ ...orchestrator, compact } as unknown as ChatOrchestrator);
     await expect(session.compact()).rejects.toThrow('Nothing to compact');
     expect(session.getSnapshot()).toMatchObject({ busy: false, turnNotice: null });
+  });
+});
+
+describe('ChatSession.setRoot: a folder switch (decision 16)', () => {
+  function switching() {
+    const orchestrator = fakeOrchestrator();
+    let answer!: (items: ChatTimelineItem[]) => void;
+    let refuse!: (error: Error) => void;
+    orchestrator.setRoot.mockImplementationOnce(
+      () =>
+        new Promise<ChatTimelineItem[]>((resolve, reject) => {
+          answer = resolve;
+          refuse = reject;
+        }),
+    );
+    const session = new ChatSession(orchestrator as unknown as ChatOrchestrator);
+    const moved = session.setRoot('/work/new');
+    return {
+      orchestrator,
+      session,
+      moved,
+      answer: (items: ChatTimelineItem[] = []) => answer(items),
+      refuse: (error: Error) => refuse(error),
+    };
+  }
+
+  it('is busy until the sidecar answers: Enter queues, and the queue sends in the new folder once it lands', async () => {
+    const { orchestrator, session, moved, answer } = switching();
+    expect(session.getSnapshot()).toMatchObject({ busy: true, turnNotice: SWITCH_NOTICE });
+
+    session.send('typed meanwhile');
+    expect(orchestrator.send).not.toHaveBeenCalled();
+    expect(session.getSnapshot().queued.map((message) => message.text)).toEqual(['typed meanwhile']);
+
+    const resumed: ChatTimelineItem[] = [
+      { id: 'old', role: 'user', steps: [{ kind: 'text', text: 'from the new folder' }], createdAt: 0 },
+    ];
+    answer(resumed);
+    await moved;
+
+    expect(orchestrator.setRoot).toHaveBeenCalledWith('/work/new', expect.any(String));
+    expect(orchestrator.send).toHaveBeenCalledTimes(1);
+    expect(orchestrator.send.mock.calls[0]?.[0]).toBe('typed meanwhile');
+    expect(messageList(session.getSnapshot()).map((message) => message.id)).toContain('old');
+    expect(session.getSnapshot()).toMatchObject({ queued: [], turnNotice: null });
+  });
+
+  it('hands the queue back and throws when the move fails, leaving the tab where it was', async () => {
+    const { orchestrator, session, moved, refuse } = switching();
+    session.send('typed meanwhile');
+
+    refuse(new Error('folder not found: /work/new'));
+    await expect(moved).rejects.toThrow('folder not found: /work/new');
+
+    expect(orchestrator.send).not.toHaveBeenCalled();
+    expect(session.getSnapshot()).toMatchObject({ busy: false, queued: [], turnNotice: null });
+    expect(session.takeReturned().map((message) => message.text)).toEqual(['typed meanwhile']);
+  });
+
+  it('cannot be stopped, and a second switch is refused while one is out', async () => {
+    const { session, moved, answer } = switching();
+    session.send('typed meanwhile');
+
+    expect(session.cancel()).toEqual([]);
+    expect(session.getSnapshot().queued).toHaveLength(1);
+    await expect(session.setRoot('/work/other')).rejects.toThrow('a folder switch is already under way');
+
+    answer();
+    await moved;
+  });
+
+  it('stops the tab’s own turn first, and hands back what was queued for the conversation it leaves', async () => {
+    const orchestrator = fakeOrchestrator();
+    const session = new ChatSession(orchestrator as unknown as ChatOrchestrator);
+    session.send('running');
+    session.send('queued for the old folder');
+
+    const moved = session.setRoot('/work/new');
+
+    expect(messageList(session.getSnapshot()).some((message) => message.streaming)).toBe(false);
+    expect(session.takeReturned().map((message) => message.text)).toEqual(['queued for the old folder']);
+    await moved;
+    expect(orchestrator.send).toHaveBeenCalledTimes(1);
   });
 });

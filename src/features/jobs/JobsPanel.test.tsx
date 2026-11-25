@@ -12,7 +12,8 @@ import { useShell } from '@core/shell/useShell.ts';
 import { CHAT_ORCHESTRATOR } from '@features/chat/chat-orchestrator.client.ts';
 import { CHAT_SESSION } from '@features/chat/chat-session.service.ts';
 import { CHAT_SESSIONS, ReviewNavigation } from '@features/chat/chat-sessions.service.ts';
-import { TAB_FOLDER, TAB_FOLDERS, TabFolders } from '@features/chat/tab-folders.ts';
+import { TAB_IDENTITIES, TAB_IDENTITY } from '@features/chat/tab-identity.ts';
+import { tabIdentityFor } from '../../test/tab-identity.ts';
 import { TAB_MODEL, TabModels } from '@features/chat/tab-models.ts';
 import { PREFERENCES, PreferencesService } from '@features/settings/preferences.service.ts';
 import type { Project } from '@features/settings/preferences.types.ts';
@@ -128,9 +129,7 @@ function renderPanel(
   const storage = new MemoryStorageAdapter();
   const preferences = new PreferencesService(storage);
   // The shown chat tab's folder.
-  const tabFolders = new TabFolders(storage);
-  const folder = tabFolders.forTab('main');
-  if (options.activeProject !== undefined) folder.set(options.activeProject);
+  const { identities, identity } = tabIdentityFor('main', { folder: options.activeProject?.path ?? null });
   const chatSnapshot = {
     messages: [], busy: false, usage: null, sessions: [], activeSession: null,
     activeSessionPath: null, activeCrew: [], crewUnread: 0, queued: [], turnNotice: null,
@@ -150,8 +149,8 @@ function renderPanel(
   container.registerInstance(CHAT_SESSION, chatSession as never);
   container.registerInstance(CHAT_SESSIONS, tabs as never);
   container.registerInstance(TAB_MODEL, new TabModels(new MemoryStorageAdapter()).forTab('main', () => 'pi'));
-  container.registerInstance(TAB_FOLDER, folder);
-  container.registerInstance(TAB_FOLDERS, tabFolders);
+  container.registerInstance(TAB_IDENTITY, identity);
+  container.registerInstance(TAB_IDENTITIES, identities);
   container.registerInstance(PREFERENCES, preferences);
   container.registerInstance(TRANSPORT, { getState: () => 'open', subscribe: () => () => undefined } as never);
   const rendered = render(
@@ -806,7 +805,7 @@ describe('JobsPanel', () => {
     };
     other.registerInstance(CHAT_SESSION, otherSession as never);
     other.registerInstance(TAB_MODEL, new TabModels(new MemoryStorageAdapter()).forTab('b', () => 'pi'));
-    other.registerInstance(TAB_FOLDER, new TabFolders(new MemoryStorageAdapter()).forTab('b'));
+    other.registerInstance(TAB_IDENTITY, tabIdentityFor('b').identity);
     rerender(
       <ContainerProvider container={other}>
         <ShellProvider><JobsPanel /><ShellProbe /></ShellProvider>
@@ -840,7 +839,6 @@ describe('JobsPanel', () => {
     expect(create).toHaveBeenCalledExactlyOnceWith(
       'pi',
       '/home/example/projects/helmraiser/.helmraiser/worktrees/report-rejected-split',
-      expect.any(Function),
     );
     expect(screen.getByLabelText('chat draft')).toHaveTextContent(
       "Review this Helmraiser run's diff against its task: run 865c36b8-a39d-433a-bc6c-87b1715d14e2, branch feature/report-rejected-split, base abc1234. The task is in /non-default/helmraiser/runs/865c36b8-a39d-433a-bc6c-87b1715d14e2/task.md.",

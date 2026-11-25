@@ -40,7 +40,10 @@ registration; inbound frames and `fo call` are runtime-validated.
   switcher over everything. A chat tab's turn lifecycle (its own turn or `/compact`,
   other clients' turns, pending transcript reloads and the queue) is one pure
   reducer, `src/features/chat/turn-state.ts`; `ChatSession` runs its effects,
-  and busy state and the turn notice are derived only there.
+  and busy state and the turn notice are derived only there. A tab's engine
+  and folder come only from the sidecar's slot record, plus the one folder
+  pick in flight, through `src/features/chat/tab-identity.ts` (decision 16);
+  the browser keeps no copy of either.
 - **Sidecar** — Fastify 5 + `@fastify/websocket` on loopback. Wiring lives
   only in `server/src/index.ts`; `server/src/entrypoint.ts` applies the
   settings file (`~/.funkyoctopus/config.env`, or `FUNKYOCTOPUS_CONFIG`; real
@@ -212,7 +215,9 @@ registration; inbound frames and `fo call` are runtime-validated.
   projects from `lb project list --json` (existing directories only), Folders
   from `FUNKYOCTOPUS_PROJECT_ROOTS` (default `<home>/projects`, plus git repos
   one level under a non-repo child), and an "Open folder…" typed path. Each
-  tab keeps its own folder.
+  tab keeps its own folder, held by its sidecar slot (decision 16). A pick
+  shows at once, marked "switching…", until `chat.setRoot` answers; a failed
+  one goes back to the folder before and says why under the selector.
 
 Nothing above is stubbed; every control reaches the sidecar.
 
@@ -245,8 +250,8 @@ Nothing above is stubbed; every control reaches the sidecar.
 ## Verification baseline (2026-11-25)
 
 - `npm run verify` (`tsc -b` strict + ESLint with `any`/unused as errors +
-  Vitest): 3104 passed, 1 skipped, in 155 files. Vitest took 95.7 s at a
-  load average of 28 on 8 cores; the last unloaded figure is 47.0 s
+  Vitest): 3103 passed, 1 skipped, in 155 files. Vitest took 77.8 s at a
+  load average of about 19 on 8 cores; the last unloaded figure is 47.0 s
   (2026-11-24).
   Two Vitest projects: `browser` (`src/`, jsdom) and `node` (`server/`,
   `scripts/`). The expected skip is the `pi-contract.test.ts` case that only
@@ -447,3 +452,17 @@ decisions.
     8787/8788/5174 defaults other dev projects want. The service binds
     loopback because FO has no login; an SSH tunnel to loopback reaches it
     from another machine without widening the bind or the Origin allow-list.
+16. **The slot record is the browser's only source for a tab's folder and
+    engine.** `chat.slots` / `chat.slotsObserve` say both; the browser keeps
+    no copy of its own (`src/features/chat/tab-identity.ts`). The sidecar's
+    `slots.json` restores every slot's folder, `main` included, so a wiped
+    state dir restarts `main` at Global. A folder pick is optimistic until
+    `chat.setRoot` answers: it shows at once, marked switching, and that
+    tab's slot updates are not taken meanwhile. The answer ends the switch,
+    not a timer; a failure goes back to the folder before and shows the
+    error. The switch is busy in the turn-state reducer, like `/compact`:
+    Enter queues, the queue sends in the new folder once the switch lands, a
+    failure hands it back to the composer as STOP does, and what was queued
+    for the conversation being left goes back at once. A model's provider
+    still names its engine for model picks (`model-label.ts`,
+    `tab-models.ts`).

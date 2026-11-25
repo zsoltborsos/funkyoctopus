@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { clsx } from 'clsx';
 import { useNow } from '@core/clock/useNow.ts';
 import { useService } from '@core/container/useService.ts';
-import { useTabFolder } from '@features/chat/useTabFolder.ts';
+import { useTabIdentity } from '@features/chat/useTabIdentity.ts';
 import type { ClaudeRecentSession, ClaudeStatusResult, ClaudeUsageLimit } from '@shared/transport/protocol.ts';
 import { CLAUDE_CODE } from './claude-code.client.ts';
 import { NEAR_LIMIT_PERCENT, folderName, formatAgo, formatReset, signInMethod } from './claude-chip.ts';
@@ -52,7 +52,7 @@ function Meter({ limit, now }: { limit: ClaudeUsageLimit; now: number }) {
  */
 export function ClaudeCodePopover({ status, refreshing, onRefresh }: ClaudeCodePopoverProps) {
   const claude = useService(CLAUDE_CODE);
-  const root = useTabFolder().folder?.path ?? null;
+  const root = useTabIdentity().folder;
   // An answer counts only for the folder it was asked about; another folder shows loading.
   const [answer, setAnswer] = useState<{ root: string | null; recent: Recent } | null>(null);
   const recent: Recent = answer?.root === root ? answer.recent : { state: 'loading' };

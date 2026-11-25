@@ -3,7 +3,6 @@ import { useService } from '@core/container/useService.ts';
 import { useShell } from '@core/shell/useShell.ts';
 import type { EngineKind, LeeboardEntry } from '@shared/transport/protocol.ts';
 import { CHAT_SESSIONS } from '../chat-sessions.service.ts';
-import { TAB_FOLDERS, folderProject } from '../tab-folders.ts';
 import { LEEBOARD } from './leeboard.client.ts';
 import { reviewPrompt, takePrompt } from './take-prompt.ts';
 
@@ -31,7 +30,6 @@ export interface UseTakeIt {
 export function useTakeIt(): UseTakeIt {
   const leeboard = useService(LEEBOARD);
   const tabs = useService(CHAT_SESSIONS);
-  const folders = useService(TAB_FOLDERS);
   const { composeInChat } = useShell();
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -82,10 +80,8 @@ export function useTakeIt(): UseTakeIt {
         if (!tabs.activate(chatId)) throw new Error('that tab is no longer open');
         return chatId;
       }),
-    openTab: (entry, project, folder, kind) =>
-      route(entry, () =>
-        // The new tab keeps the project's folder as its own, named as Leeboard names it.
-        tabs.create(kind, folder, (chatId) => folders.forTab(chatId).set({ ...folderProject(folder), name: project })),
-      ),
+    openTab: (entry, _project, folder, kind) =>
+      // The new tab keeps the project's folder as its own.
+      route(entry, () => tabs.create(kind, folder)),
   };
 }

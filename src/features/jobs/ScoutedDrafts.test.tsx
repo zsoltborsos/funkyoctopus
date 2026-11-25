@@ -9,8 +9,6 @@ import { useShell } from '@core/shell/useShell.ts';
 import { CHAT_ORCHESTRATOR } from '@features/chat/chat-orchestrator.client.ts';
 import { CHAT_SESSION } from '@features/chat/chat-session.service.ts';
 import { CHAT_SESSIONS, ReviewNavigation, type ChatSessions } from '@features/chat/chat-sessions.service.ts';
-import { TAB_FOLDERS, TabFolders } from '@features/chat/tab-folders.ts';
-import { MemoryStorageAdapter } from '@shared/storage/memory-storage.adapter.ts';
 import { WORKFLOW } from './workflow.client.ts';
 import { ScoutedDrafts } from './ScoutedDrafts.tsx';
 import { makeHelmraiserStatus } from './__fixtures__/helmraiser-status.ts';
@@ -64,8 +62,6 @@ function setup(options: {
   const session = { send: vi.fn() };
   const tabs = { reviewNavigation: new ReviewNavigation(), create };
   container.registerInstance(CHAT_SESSIONS, tabs as never);
-  const tabFolders = new TabFolders(new MemoryStorageAdapter());
-  container.registerInstance(TAB_FOLDERS, tabFolders);
   container.registerInstance(CHAT_SESSION, session as never);
   const status = makeHelmraiserStatus();
   const rendered = render(
@@ -84,7 +80,7 @@ function setup(options: {
       </ShellProvider>
     </ContainerProvider>,
   );
-  return { ...rendered, remount, session, container, status, drafts, queue, dropDraft, currentChat, create, tabs, tabFolders, onQueueSuccess };
+  return { ...rendered, remount, session, container, status, drafts, queue, dropDraft, currentChat, create, tabs, onQueueSuccess };
 }
 
 const row = (title: string): HTMLElement => screen.getByRole('article', { name: `Scouted draft: ${title}` });
@@ -374,14 +370,12 @@ describe('ScoutedDrafts', () => {
 
   it('Discuss opens a new pi tab in the draft’s project, never the shown tab, and fills the exact unsent prompt', async () => {
     const user = userEvent.setup();
-    const { create, tabFolders } = setup();
+    const { create } = setup();
     const draftRow = await screen.findByRole('article', { name: /Cache expensive/ });
     await user.click(within(draftRow).getByRole('button', { name: 'DISCUSS' }));
     await waitFor(() => expect(screen.getByLabelText('shell view')).toHaveTextContent('chat'));
-    expect(create).toHaveBeenCalledExactlyOnceWith('pi', '/work/alpha', expect.any(Function));
-    // The new tab keeps the project as its own folder.
-    (create.mock.calls[0]?.[2] as (chatId: string) => void)('n1');
-    expect(tabFolders.forTab('n1').get()?.path).toBe('/work/alpha');
+    // The new tab keeps the project as its own folder: its slot is made there.
+    expect(create).toHaveBeenCalledExactlyOnceWith('pi', '/work/alpha');
     expect(screen.getByLabelText('chat draft')).toHaveTextContent(DISCUSS_PROMPT, { normalizeWhitespace: false });
   });
 
@@ -401,7 +395,7 @@ describe('ScoutedDrafts', () => {
     fireEvent.click(second);
     await act(async () => { release(); await Promise.resolve(); });
     await waitFor(() => expect(screen.getByLabelText('chat draft').textContent).toBe(DISCUSS_PROMPT));
-    expect(s.create).toHaveBeenCalledExactlyOnceWith('pi', '/work/alpha', expect.any(Function));
+    expect(s.create).toHaveBeenCalledExactlyOnceWith('pi', '/work/alpha');
     expect(s.tabs.reviewNavigation.isPending()).toBe(false);
     expect(s.session.send).not.toHaveBeenCalled();
     expect(s.queue).not.toHaveBeenCalled();
@@ -409,7 +403,7 @@ describe('ScoutedDrafts', () => {
     // A rejected click never runs later; a new explicit click does.
     fireEvent.click(second);
     await waitFor(() => expect(s.create).toHaveBeenCalledTimes(2));
-    expect(s.create).toHaveBeenLastCalledWith('pi', '/work/beta', expect.any(Function));
+    expect(s.create).toHaveBeenLastCalledWith('pi', '/work/beta');
     expect(screen.getByLabelText('chat draft')).toHaveTextContent('Title: Repair flaky probe');
   });
 

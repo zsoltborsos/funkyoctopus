@@ -10,8 +10,6 @@ import { useShell } from '@core/shell/useShell.ts';
 import { CHAT_ORCHESTRATOR } from '@features/chat/chat-orchestrator.client.ts';
 import { CHAT_SESSION } from '@features/chat/chat-session.service.ts';
 import { CHAT_SESSIONS, ReviewNavigation } from '@features/chat/chat-sessions.service.ts';
-import { TAB_FOLDERS, TabFolders } from '@features/chat/tab-folders.ts';
-import { MemoryStorageAdapter } from '@shared/storage/memory-storage.adapter.ts';
 import { WORKFLOW } from './workflow.client.ts';
 import type { JobsApi } from './useJobs.ts';
 import { AwaitingRow } from './AwaitingRow.tsx';
@@ -61,8 +59,6 @@ function setup(row: HelmraiserStatusAwaiting, exists = true, otherRows: Helmrais
     create: vi.fn().mockResolvedValue('main'),
   };
   container.registerInstance(CHAT_SESSIONS, tabs as never);
-  const tabFolders = new TabFolders(new MemoryStorageAdapter());
-  container.registerInstance(TAB_FOLDERS, tabFolders);
   container.registerInstance(WORKFLOW, workflow as never);
   function Rows({ rows }: { rows: HelmraiserStatusAwaiting[] }) {
     const { view } = useShell();
@@ -99,7 +95,7 @@ function setup(row: HelmraiserStatusAwaiting, exists = true, otherRows: Helmrais
   const tree = (next: HelmraiserStatusAwaiting) => <Scoped><ShellProvider><Rows rows={[next, ...otherRows]} /><Probe /></ShellProvider></Scoped>;
   const rendered = render(tree(row));
   return {
-    chatExists, session, tabs, tabFolders, workflow, jobs, onPlanApproved,
+    chatExists, session, tabs, workflow, jobs, onPlanApproved,
     rerender: (next: HelmraiserStatusAwaiting) => rendered.rerender(tree(next)),
     unmount: rendered.unmount,
     remount: () => render(tree(row)),
@@ -376,7 +372,7 @@ describe('discussion / review navigation', () => {
     // A fresh chat is a new pi tab in the folder: no tab's conversation is replaced.
     expect(s.tabs.create).toHaveBeenCalledTimes(winner === 'review' && reviewAction === 'origin' ? 0 : 1);
     if (winner !== 'review' || reviewAction !== 'origin') {
-      expect(s.tabs.create).toHaveBeenCalledWith('pi', winner === 'discussion' ? draft.project : '/worktree', expect.any(Function));
+      expect(s.tabs.create).toHaveBeenCalledWith('pi', winner === 'discussion' ? draft.project : '/worktree');
     }
     expect(s.tabs.reviewInOrigin).toHaveBeenCalledTimes(winner === 'review' && reviewAction === 'origin' ? 1 : 0);
     expect(screen.queryByRole('button', { name: 'DISCUSS' })).not.toBeInTheDocument();
@@ -407,7 +403,7 @@ describe('discussion / review navigation', () => {
     expect(screen.getByLabelText('draft').textContent).toBe('owner draft');
     fireEvent.click(discuss);
     await waitFor(() => expect(screen.getByLabelText('draft').textContent).toBe(discussionPrompt));
-    expect(s.tabs.create).toHaveBeenLastCalledWith('pi', draft.project, expect.any(Function));
+    expect(s.tabs.create).toHaveBeenLastCalledWith('pi', draft.project);
     noDecisions(s);
   });
 
@@ -606,11 +602,8 @@ for (const pending of ['merge', 'plan']) {
       s.tabs.create.mockResolvedValueOnce('n1');
       await userEvent.click(screen.getByRole('button', { name: 'OPEN IN CHAT' }));
       await waitFor(() => expect(s.tabs.create).toHaveBeenCalledOnce());
-      const [engine, root, prepare] = s.tabs.create.mock.calls[0] as [string, string, (chatId: string) => void];
-      expect([engine, root]).toEqual(['claude-code', '/worktree']);
-      // The new tab keeps the worktree as its own folder.
-      prepare('n1');
-      expect(s.tabFolders.forTab('n1').get()?.path).toBe('/worktree');
+      // The new tab keeps the worktree as its own folder: its slot is made there.
+      expect(s.tabs.create.mock.calls[0]).toEqual(['claude-code', '/worktree']);
       // The prompt went to the new tab, so the shown tab's draft is untouched.
       await waitFor(() => expect(screen.getByLabelText('view')).toHaveTextContent('chat'));
       expect(screen.getByLabelText('draft')).toHaveTextContent('owner draft');
@@ -623,7 +616,7 @@ for (const pending of ['merge', 'plan']) {
       await expandMerge(pending);
       await userEvent.click(screen.getByRole('button', { name: 'OPEN IN CHAT' }));
       await waitFor(() => expect(screen.getByLabelText('draft')).toHaveTextContent(promptFor(pending)));
-      expect(s.tabs.create).toHaveBeenCalledExactlyOnceWith('pi', '/worktree', expect.any(Function));
+      expect(s.tabs.create).toHaveBeenCalledExactlyOnceWith('pi', '/worktree');
       expect(s.tabs.reviewInOrigin).not.toHaveBeenCalled();
       noDecisions(s);
     });

@@ -147,7 +147,10 @@ export class ChatSession {
    * cleared on every lifecycle exit (turn end/error/cancel, chat switch).
    */
   private readonly pendingControl: PendingControlCalls = new Map();
-  /** Root the history list is scoped to; null means "every root". */
+  /**
+   * The folder the history list is scoped to; null means "every root". Only
+   * `followRoot` writes it, from the tab identity (decision 16).
+   */
   private root: string | null = null;
   /**
    * This tab's identity on the shared session: every mutating call carries it,
@@ -465,8 +468,8 @@ export class ChatSession {
    * client's turn is not this tab's to stop: while one is open the chat stays busy.
    */
   cancel(): QueuedMessage[] {
-    // A compaction has no stream to cancel; it ends on its own.
-    if (this.turn.local === 'compact') return [];
+    // A compaction or a folder switch has no stream to cancel; it ends on its own.
+    if (this.turn.local === 'compact' || this.turn.local === 'switch') return [];
     this.cancelStream?.();
     this.cancelStream = null;
     this.awaitedTurnReject?.(new Error('chat turn cancelled'));
@@ -526,7 +529,12 @@ export class ChatSession {
    * one real hazard in the history surface. The observation stream re-subscribes
    * so the new session's readback reconciles missed items by stable id.
    */
-  private load(messages: ChatTimelineItem[], activeSessionPath: string | null): void {
+  private load(
+    messages: ChatTimelineItem[],
+    activeSessionPath: string | null,
+    /** The turn event the switch is: `reset`, or a folder switch's landing, which keeps what queued for it. */
+    event: TurnEvent = { type: 'reset' },
+  ): void {
     this.cancelStream?.();
     this.cancelStream = null;
     this.awaitedTurnReject?.(new Error('chat changed before the turn completed'));
@@ -544,9 +552,10 @@ export class ChatSession {
     // never reconstruct active rows. The queue is cleared with them — this is
     // the one place queued text is dropped, and only as part of an explicit
     // conversation switch that already cancels the in-flight turn: a message
-    // queued for one conversation must never fire into another.
+    // queued for one conversation must never fire into another. A folder
+    // switch's queue was typed for the new conversation, and is kept.
     this.dispatch(
-      { type: 'reset' },
+      event,
       {
         messages,
         usage: null,
@@ -963,9 +972,9 @@ export class ChatSession {
   }
 
   /**
-   * Scope the history to a folder the tab has adopted from the chat the sidecar is
-   * already running (a reload, another client's switch), as picking it would have:
-   * `null` is Global, which spans every folder. Nothing is re-rooted on the sidecar.
+   * Scope the history to the tab's folder (decision 16: the tab identity calls
+   * this whenever the folder it shows changes): `null` is Global, which spans
+   * every folder. Nothing is re-rooted on the sidecar.
    */
   async followRoot(path: string | null): Promise<void> {
     if (path === this.root) return;
@@ -975,9 +984,51 @@ export class ChatSession {
     if (this.root === path) this.set({ ...this.snapshot, sessions });
   }
 
-  /** Adopt a project root: resume its most recent chat and rescope history. */
+  /**
+   * Move the tab to a folder (a pick, decision 16): resume that folder's most
+   * recent chat. The chat is busy until the sidecar answers: Enter queues, and
+   * the queue sends in the new folder once the move lands. A failure leaves the
+   * tab where it was, hands the queue back as STOP does, and is thrown for the
+   * caller to show.
+   */
   async setRoot(path: string | null): Promise<void> {
-    this.root = path;
+    if (this.turn.local === 'compact') throw new Error('the conversation is compacting — pick a folder when it ends');
+    if (this.turn.local === 'switch') throw new Error('a folder switch is already under way');
+    // The outgoing turn's chunks must not land in the conversation the move resumes.
+    this.cancelStream?.();
+    this.cancelStream = null;
+    this.awaitedTurnReject?.(new Error('chat changed before the turn completed'));
+    this.awaitedTurnReject = null;
+    this.pendingControl.clear();
+    this.pendingTurnNotifications.splice(0);
+    this.dispatch(
+      { type: 'switch-started' },
+      {
+        messages: this.snapshot.messages.map((item) =>
+          !isChatEventItem(item) && !isCrewAuditItem(item) && item.streaming
+            ? { ...item, streaming: false, stopped: true }
+            : item,
+        ),
+      },
+    );
+    let messages: ChatTimelineItem[];
+    try {
+      messages = await this.orchestrator.setRoot(path, this.clientId);
+    } catch (error) {
+      this.dispatch({ type: 'switch-ended', failed: true });
+      throw error;
+    }
+    this.load(messages, null, { type: 'switch-ended' });
+    await this.refresh();
+  }
+
+  /**
+   * Give the sidecar back the folder the slot already has, as a window's first
+   * word to a `main` that holds no conversation: a restarted Claude `main`
+   * continues that folder's latest conversation on it (pi's is a no-op). Not a
+   * switch: nothing moves.
+   */
+  async applyRoot(path: string | null): Promise<void> {
     const messages = await this.orchestrator.setRoot(path, this.clientId);
     this.load(messages, null);
     await this.refresh();
@@ -1005,10 +1056,8 @@ export class ChatSession {
         `this conversation is open in chat ${result.heldBy} — close it there (fo chat close ${result.heldBy}) to open it here`,
       );
     }
-    const messages = result.items;
-    const current = await this.orchestrator.currentChat();
-    if (current) this.root = current.cwd;
-    this.load(messages, path);
+    // The history follows the folder the slot reports for the opened chat (decision 16).
+    this.load(result.items, path);
     await this.refresh();
     return true;
   }

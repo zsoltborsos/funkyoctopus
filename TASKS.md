@@ -89,10 +89,10 @@ one commit (T5.6, 2026-11-23). What remains is under Later.
 
 **Evidence:** a whole-codebase architecture review on 2026-11-25 (`main` @
 `31dd0ff`) found six places where a shallow or duplicated module could be
-replaced by one deep module. T6.1 and T6.2 landed on 2026-11-25, and T6.7
-is a confirmed follow-up from them. T6.3 was confirmed with the owner on
-2026-11-25. T6.4–T6.6 are candidates: each is explored with the owner first,
-and is either given acceptance criteria or dropped.
+replaced by one deep module. T6.1–T6.3 landed on 2026-11-25, and T6.7 is
+a confirmed follow-up from T6.1 and T6.2. T6.4–T6.6 are candidates: each is
+explored with the owner first, and is either given acceptance criteria or
+dropped.
 
 Rules for every slice:
 - Behaviour-preserving unless a bug is reproduced first with a regression test.
@@ -118,70 +118,6 @@ unchanged by the refactor and not yet reproduced.
 - Each real case is fixed in the reducer (for example, by tagging each
   reload), and its test is kept as a regression test.
 - `verify` passes.
-
-### T6.3 Tab identity from the server's slot record
-
-**Evidence:**
-- A tab's folder is held in four copies: `slot.root`, `TabFolders`
-  (localStorage, with a 15 s `PICK_HOLD_MS` guess), `ChatSession.root` /
-  `followRoot`, and the reconciliation logic in
-  `src/core/shell/ProjectSelector.tsx:104-190`, which uses 3 generation
-  counters.
-- A folder pick fires `chat.setRoot` and swallows the error
-  (`.catch(() => undefined)`). A failed move leaves the selector showing the
-  new folder while the tab, and its next turn, stay in the old one.
-- `slots.json` already persists and restores every slot's folder, `main`
-  included, and falls back to Global for a missing folder
-  (`server/src/chat-slots-file.ts:104`, `server/src/chat-registry.ts:137`).
-  The browser's `restoreStored` branch duplicates that.
-- The tab's engine is guessed from the shape of the model list
-  (`agent.ts` `chatAgent`, `useModels.ts:52`), although `slot.kind` is
-  authoritative. `ModelsClient.list()` also calls `chat.slots` on every
-  call to read that kind.
-
-**Owner decisions (2026-11-25):**
-- A pick shows at once, marked "switching…" until `chat.setRoot` answers.
-  The answer ends the switch, not a timer.
-- While switching, slot updates for that tab are ignored. A failure reverts
-  to the previous folder and shows the error inline.
-- The switch counts as busy in the turn-state reducer
-  (`switch-started` / `switch-ended`, shaped like compaction):
-  - Enter queues, and the queue sends in the new folder once the switch lands.
-  - If the switch fails, the queued messages go back to the composer, as
-    STOP does.
-  - Only the switching tab is blocked; other windows just see the slot
-    update.
-- No browser copy of tab folders: drop `TabFolders` storage and
-  `restoreStored`. The slot record is the only source. If the sidecar's
-  state dir is wiped, `main` restarts at Global.
-- The engine comes from the slot's `kind`.
-  - `ModelsClient` makes one `models.list` call, shared by all tabs, and
-    the browser filters it by kind.
-  - `models.list` gets no wire change.
-  - A model's provider still names its engine (`model-label.ts`,
-    `tab-models.ts` `engineOf` stay).
-- One shared busy marker: a pulsing dot with an optional label, `accent`
-  token. It replaces the hand-built pulse dots in `ChatTabBar.tsx:168` and
-  `QuickSwitcher.tsx:385`, and is used by the selector and the blocked
-  composer.
-
-**Acceptance:**
-- `TabFolders`' storage, `PICK_HOLD_MS`, `restoreStored` and
-  `ProjectSelector`'s generation counters are gone. The selector renders the
-  tab's folder from the slot record plus the one in-flight switch.
-- Tests through the new tab-identity module cover:
-  - pick → switching → landed;
-  - pick → failure → revert with the error;
-  - a stale slot update during a switch is ignored;
-  - another window's move after the switch is shown.
-- Reducer tests cover Enter during a switch, the queue draining after
-  `switch-ended`, and hand-back on failure.
-- A Claude tab is labelled Claude before its model list loads.
-  `ModelsClient` makes no `chat.slots` call.
-- `CURRENT_STATE.md` gains a decision: the slot record is the browser's only
-  source for a tab's folder and engine.
-- `verify` passes, and `fo-visual-reviewer` checks the switching marker, the
-  failure message and the blocked composer.
 
 ### T6.4 One external-CLI runner (explore)
 

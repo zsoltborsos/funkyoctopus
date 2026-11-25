@@ -143,6 +143,8 @@ export class ChatSessions {
   private cancelSlots: (() => void) | null = null;
   /** This window's identity on create and close, so the slot events name it. */
   private readonly clientId = crypto.randomUUID();
+  /** This window has given `main` its folder back once (`applyRoot`). */
+  private mainRootApplied = false;
   /** Held through a Helmraiser chat navigation, across tab switches and row unmounts. */
   readonly reviewNavigation = new ReviewNavigation();
 
@@ -151,12 +153,13 @@ export class ChatSessions {
     private readonly makeTab: ChatTabFactory,
     private readonly storage: StorageAdapter,
     /**
-     * Per-tab browser state (model picks, folders), pruned to the tabs that
-     * exist; a store that keeps folders also follows each slot's root.
+     * Per-tab browser state (model picks, the tab identity), pruned to the
+     * tabs that exist; the tab identity also follows each slot as the sidecar
+     * says it.
      */
     private readonly pruned: ReadonlyArray<{
       retain(chatIds: readonly string[]): void;
-      follow?(chatId: string, root: string | null, holdsSession: boolean): void;
+      follow?(slot: ChatSlotInfo): void;
     }> = [],
   ) {
     const stored = storage.get<string>(ACTIVE_KEY);
@@ -233,14 +236,8 @@ export class ChatSessions {
    * root), and show it. The sidecar's refusals — the cap among them — reach the
    * caller as it words them.
    */
-  async create(
-    kind: EngineKind,
-    root: string | null,
-    /** Runs before the new tab is shown: for the tab's own browser state (its folder). */
-    prepare?: (chatId: string) => void,
-  ): Promise<string> {
+  async create(kind: EngineKind, root: string | null): Promise<string> {
     const chatId = await this.add(kind, root);
-    prepare?.(chatId);
     this.activate(chatId);
     return chatId;
   }
@@ -302,7 +299,7 @@ export class ChatSessions {
       root,
       clientId: this.clientId,
     });
-    this.ensure(created.chatId).slot = created;
+    this.place(created);
     this.changed();
     return created.chatId;
   }
@@ -343,6 +340,13 @@ export class ChatSessions {
       this.ready = true;
       this.failure = null;
       for (const store of this.pruned) store.retain([...live]);
+      // A restarted Claude `main` holding no conversation continues its
+      // folder's latest only on a window's first word: give it, once.
+      const main = event.slots.find((slot) => slot.chatId === MAIN_CHAT);
+      if (!this.mainRootApplied && main) {
+        this.mainRootApplied = true;
+        if (main.session === null) void this.session(MAIN_CHAT).applyRoot(main.root).catch(() => undefined);
+      }
       const restoring = this.restoring;
       this.restoring = null;
       if (restoring && live.has(restoring)) this.activate(restoring);
@@ -357,10 +361,10 @@ export class ChatSessions {
     this.changed();
   }
 
-  /** A slot as the sidecar has it now: its tab, and the folder that tab shows. */
+  /** A slot as the sidecar has it now: its tab, and that tab's identity. */
   private place(slot: ChatSlotInfo): void {
     this.ensure(slot.chatId).slot = slot;
-    for (const store of this.pruned) store.follow?.(slot.chatId, slot.root, slot.session !== null);
+    for (const store of this.pruned) store.follow?.(slot);
   }
 
   private ensure(chatId: string): Tab {
