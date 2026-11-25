@@ -85,6 +85,105 @@ Owner decisions:
 The tree was cleaned (T5.1–T5.5, T5.7), then lifted into a fresh repo as
 one commit (T5.6, 2026-11-23). What remains is under Later.
 
+## T6 — Architecture deepening (review 2026-11-25)
+
+**Evidence:** a whole-codebase architecture review on 2026-11-25 (`main` @
+`31dd0ff`) found six places where a shallow or duplicated module could be
+replaced by one deep module. T6.1 and T6.2 are confirmed, and work on them
+has started. T6.3–T6.6 are candidates: each is explored with the owner first,
+and is either given acceptance criteria or dropped.
+
+Rules for every slice:
+- Behaviour-preserving unless a bug is reproduced first with a regression test.
+- Tests go through the new module's interface, not its internals.
+- No decision in force changes. Any slice touching a file that
+  `tools/pi-upkeep` imports also runs `verify:tools`.
+
+### T6.1 Slot channel shared by both chat engines
+
+**Evidence:** `PiChat` and `ClaudeCodeChat` each have their own copy of the
+shared-slot protocol: the turn gate (`clientTurnInFlight`,
+`TURN_IN_PROGRESS`), turn-origin tagging, observer fan-out,
+`reportIdentity`, and their own `ApprovalBroker` and `VaultGuard` wiring
+(`server/src/pi/pi-chat.ts:311,344,411-416,454,841-896,1205-1218`;
+`server/src/claude-code/chat.ts:489-492,581,935,1107-1118,1306-1326`).
+`server/src/test/fake-chat-engine.ts` is a third copy. The engine contract
+leaks:
+- `chat-engine.ts:9` imports `ChatTurnOptions` from `pi/pi-chat.ts`.
+- `chat-registry.ts:350` checks `kind === 'pi'`.
+- Tests cast into the private `approvals` field.
+
+**Acceptance:**
+- One module owns the turn gate and origin, observe fan-out, identity
+  reports and the approval bridge. Both engines and the fake use it; none
+  re-implement it.
+- `chat-engine.ts` no longer imports from `pi/`.
+- The channel's ordering, busy-gate and dispose behaviour is tested once,
+  through its interface.
+- No test casts into an engine's private fields for approvals.
+- `verify` and `verify:tools` pass.
+
+### T6.2 ChatSession turn-state reducer
+
+**Evidence:**
+- `src/features/chat/chat-session.service.ts` tracks the turn lifecycle in 8
+  separate fields.
+- It stores `busy` rather than deriving it, writing it at 10 sites with
+  different formulas (lines 319–937).
+- The `onDone` and `onError` tails duplicate each other.
+- `cancel()` (line 498) sets `busy: false` without checking `foreignTurns`,
+  a suspected bug.
+
+**Acceptance:**
+- A pure reducer, `(state, event) → state + effects`, owns the local,
+  foreign, compaction and cancel lifecycle and the queue (decision 10).
+- `busy` and `turnNotice` are derived from the reducer's state in one place.
+- `ChatSession` keeps only the wiring to transport, timers and reloads.
+- A test that sequences events shows whether the `cancel()` case is a bug,
+  and fixes it if so.
+- `verify` passes.
+
+### T6.3 Tab identity from the server's slot record (explore)
+
+**Evidence:**
+- A tab's folder is held in four copies: `slot.root`, `TabFolders`
+  (`PICK_HOLD_MS`), `ChatSession.root`/`followRoot`, and the
+  reconciliation logic in `ProjectSelector.tsx:104-190`.
+- The tab's engine is inferred from model providers at 5 sites, although
+  `slot.kind` is authoritative.
+
+### T6.4 One external-CLI runner (explore)
+
+**Evidence:** five spawn/timeout/ENOENT implementations exist:
+- `upkeep/run-command.ts`
+- `helmraiser/cli.ts:150-262`
+- `leeboard/cli.ts:44-75`
+- `upkeep.ts:122-155`
+- `helmraiser/factory.ts:11-21`
+
+The Helmraiser runner only ever sends SIGTERM (`helmraiser/cli.ts:166,184,194`);
+`run-command` escalates to SIGKILL.
+
+### T6.5 Wire methods declared once, with their parser (explore)
+
+**Evidence:**
+- Every method's params exist as a type in `WireCalls` and again as one of
+  37 hand-written parsers in `server/src/seams/`, and the parsers handle bad
+  input inconsistently (`parseSendParams`).
+- `registry.stream` is not typed against `WireStreams`.
+- `seams/chat.ts` also hosts `projects.*` and `vault.resolve`.
+
+### T6.6 Transport-level test fake instead of pass-through clients (explore)
+
+**Evidence:**
+- Most per-seam browser clients are one-line `transport.call` pass-throughs.
+- 14 test files hand-build `WorkflowClient` fakes.
+- The reconnect loop for a stream is written three times
+  (`chat-session.service.ts:217`, `chat-sessions.service.ts:166`,
+  `helmraiser-notifications.service.ts:58`).
+- This cuts against the "thin transport clients" design, so it pairs with
+  T6.5 or is dropped.
+
 ## Later (headlines only)
 
 - Chat fork (pi and Claude tabs).
