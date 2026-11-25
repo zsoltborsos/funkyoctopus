@@ -89,15 +89,35 @@ one commit (T5.6, 2026-11-23). What remains is under Later.
 
 **Evidence:** a whole-codebase architecture review on 2026-11-25 (`main` @
 `31dd0ff`) found six places where a shallow or duplicated module could be
-replaced by one deep module. T6.1 and T6.2 landed on 2026-11-25.
-T6.3–T6.6 are candidates: each is explored with the owner first, and is
-either given acceptance criteria or dropped.
+replaced by one deep module. T6.1 and T6.2 landed on 2026-11-25, and T6.7
+is a confirmed follow-up from them. T6.3–T6.6 are candidates: each is
+explored with the owner first, and is either given acceptance criteria or
+dropped.
 
 Rules for every slice:
 - Behaviour-preserving unless a bug is reproduced first with a regression test.
 - Tests go through the new module's interface, not its internals.
 - No decision in force changes. Any slice touching a file that
   `tools/pi-upkeep` imports also runs `verify:tools`.
+
+### T6.7 ChatSession transcript-reload races
+
+**Evidence:** both were found during T6.2 and its code review, carried over
+unchanged by the refactor and not yet reproduced.
+- `reload-settled` carries no token saying which reload it answers. A reload
+  still in flight when the tab switches conversations can replace the new
+  chat's transcript with the old one, and free the queue early
+  (`src/features/chat/turn-state.ts`, `reload-settled`).
+- `cancel` clears `reloadOwed`. A foreign turn that ended under the stopped
+  turn is then not re-read, so its output stays hidden until a later reload
+  (`turn-state.ts`, `cancel`).
+
+**Acceptance:**
+- A test reproduces each case against `ChatSession`, or shows it can't
+  happen.
+- Each real case is fixed in the reducer (for example, by tagging each
+  reload), and its test is kept as a regression test.
+- `verify` passes.
 
 ### T6.3 Tab identity from the server's slot record (explore)
 
@@ -135,7 +155,7 @@ The Helmraiser runner only ever sends SIGTERM (`helmraiser/cli.ts:166,184,194`);
 - Most per-seam browser clients are one-line `transport.call` pass-throughs.
 - 14 test files hand-build `WorkflowClient` fakes.
 - The reconnect loop for a stream is written three times
-  (`chat-session.service.ts:217`, `chat-sessions.service.ts:166`,
+  (`ChatSession.stopFollowingTransport`, `chat-sessions.service.ts:166`,
   `helmraiser-notifications.service.ts:58`).
 - This cuts against the "thin transport clients" design, so it pairs with
   T6.5 or is dropped.

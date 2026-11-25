@@ -37,7 +37,10 @@ registration; inbound frames and `fo call` are runtime-validated.
   thin transport clients; wiring lives only in `src/core/bootstrap.ts`. The
   shell (`src/App.tsx`, `src/core/shell/nav.ts`) shows one view at a time —
   Chat, Helmraiser, Prompts, Settings — with a status bar below and a Ctrl+K
-  switcher over everything.
+  switcher over everything. A chat tab's turn lifecycle (its own turn or `/compact`,
+  other clients' turns, pending transcript reloads and the queue) is one pure
+  reducer, `src/features/chat/turn-state.ts`; `ChatSession` runs its effects,
+  and busy state and the turn notice are derived only there.
 - **Sidecar** — Fastify 5 + `@fastify/websocket` on loopback. Wiring lives
   only in `server/src/index.ts`; `server/src/entrypoint.ts` applies the
   settings file (`~/.funkyoctopus/config.env`, or `FUNKYOCTOPUS_CONFIG`; real
@@ -239,11 +242,12 @@ Nothing above is stubbed; every control reaches the sidecar.
   archive repo `funkyoctopus-archive`. Helmraiser and Leeboard are still
   private repos.
 
-## Verification baseline (2026-11-24)
+## Verification baseline (2026-11-25)
 
 - `npm run verify` (`tsc -b` strict + ESLint with `any`/unused as errors +
-  Vitest): 3052 passed, 1 skipped, in 153 files
-  (47.0 s Vitest).
+  Vitest): 3104 passed, 1 skipped, in 155 files. Vitest took 95.7 s at a
+  load average of 28 on 8 cores; the last unloaded figure is 47.0 s
+  (2026-11-24).
   Two Vitest projects: `browser` (`src/`, jsdom) and `node` (`server/`,
   `scripts/`). The expected skip is the `pi-contract.test.ts` case that only
   runs once pi-crew binds per session (decision 13).
