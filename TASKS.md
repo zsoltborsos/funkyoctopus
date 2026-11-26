@@ -119,6 +119,8 @@ unchanged by the refactor and not yet reproduced.
   reload), and its test is kept as a regression test.
 - `verify` passes.
 
+Queued in Helmraiser on 2026-11-26 as `fix-chat-reload-races`.
+
 ### T6.4 One external-CLI runner (explore)
 
 **Evidence:** five spawn/timeout/ENOENT implementations exist:
