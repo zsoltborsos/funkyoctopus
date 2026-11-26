@@ -159,9 +159,9 @@ describe('turn state: cancel', () => {
       events: [own, starts('agent'), cancel, ends('agent'), reloaded],
       busy: false, notice: null, queued: [], effects: ['reload', 'show-transcript'],
     }],
-    ['drops a reload owed by a foreign turn that ended under the stopped turn', {
+    ['re-reads a foreign turn that ended under the stopped turn', {
       events: [own, starts('cli-1'), ends('cli-1'), cancel, enqueue('b')],
-      busy: false, notice: null, queued: ['b'], effects: ['drop-agent-partial'],
+      busy: true, notice: null, queued: ['b'], effects: ['drop-agent-partial', 'reload'],
     }],
     ['releases a hold left by a lost send race', {
       events: [own, lostRace(), cancel], busy: false, notice: null, queued: [], effects: [],
@@ -171,6 +171,26 @@ describe('turn state: cancel', () => {
     }],
   ])('%s', (_name, row) => {
     expect(play(row.events)).toMatchObject({ busy: row.busy, notice: row.notice, queued: row.queued, effects: row.effects });
+  });
+});
+
+describe('turn state: cancel with an owed reload', () => {
+  it('empties the old queue and holds new input until its tagged reload settles', () => {
+    const owing = play([own, enqueue('before stop'), starts('agent'), ends('agent')]).state;
+    expect(owing.reloadOwed).toBe(true);
+    const stopped = reduceTurn(owing, cancel);
+    expect(stopped.state).toEqual({
+      ...owing, local: 'idle', held: 'quiet', queue: [], reloadOwed: false, reloadId: owing.reloadId + 1,
+    });
+    expect(stopped.effects).toEqual([{ kind: 'reload', reloadId: stopped.state.reloadId }]);
+    const waiting = reduceTurn(stopped.state, enqueue('after stop'));
+    expect(waiting.effects).toEqual([]);
+    expect(turnView(waiting.state)).toEqual({ busy: true, turnNotice: null, queued: [msg('after stop')] });
+    const settled = reduceTurn(waiting.state, { type: 'reload-settled', reloadId: stopped.state.reloadId, transcript: [] });
+    expect(settled.effects).toEqual([{ kind: 'show-transcript', transcript: [] }, { kind: 'start', message: msg('after stop') }]);
+    expect(settled.state.local).toBe('turn');
+    expect(settled.state.queue).toEqual([]);
+    expect(reduceTurn(settled.state, ownEnds).effects).toEqual([]);
   });
 });
 

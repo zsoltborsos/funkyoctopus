@@ -78,7 +78,8 @@ export type TurnEvent =
   | { type: 'reload-settled'; reloadId: number; transcript: ChatTimelineItem[] | null }
   /**
    * STOP: this tab lets go of its turn and empties the queue. The caller takes
-   * the queue first, to hand it back. A compaction cannot be cancelled.
+   * the queue first, to hand it back. An owed re-read still runs; compaction
+   * and folder switching cannot be cancelled.
    */
   | { type: 'cancel' }
   | { type: 'compact-started' }
@@ -194,10 +195,12 @@ export function reduceTurn(state: TurnState, event: TurnEvent): TurnStep {
       // A turn of this tab's own opened while the reload was out: it reloads again when it ends.
       if (state.local !== 'idle') return { state: { ...state, reloadOwed: true }, effects: [] };
       return drain({ ...state, held: null }, [{ kind: 'show-transcript', transcript: event.transcript }]);
-    case 'cancel':
+    case 'cancel': {
       if (state.local === 'compact' || state.local === 'switch') return { state, effects: [] };
       // Foreign turns are not this tab's to stop: they still hold the chat.
-      return { state: { ...state, local: 'idle', reloadOwed: false, held: null, queue: [] }, effects: [] };
+      const next: TurnState = { ...state, local: 'idle', held: null, queue: [] };
+      return state.reloadOwed ? reload({ ...next, held: 'quiet' }, []) : { state: next, effects: [] };
+    }
     case 'compact-started':
       return { state: { ...state, local: 'compact' }, effects: [] };
     case 'compact-ended':

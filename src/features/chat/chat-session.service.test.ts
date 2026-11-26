@@ -711,6 +711,51 @@ describe('transcript reload races', () => {
     orchestrator.sendHandlers[0]!.onDone();
     session.dispose();
   });
+
+  it('stopping a turn still re-reads a foreign turn that ended under it', async () => {
+    const orchestrator = fakeOrchestrator();
+    const session = new ChatSession(orchestrator as unknown as ChatOrchestrator, undefined, 'tab-1');
+    const observer = orchestrator.observeHandlers[0]!;
+    session.send('local turn');
+    orchestrator.sendHandlers[0]!.onChunk({ kind: 'text', delta: 'local partial' });
+    session.send('return this queued message');
+    const optimistic = session.getSnapshot().messages;
+    const queued = session.getSnapshot().queued;
+    expect(optimistic.at(-1)).toMatchObject({ role: 'assistant', streaming: true, steps: [{ kind: 'text', text: 'local partial' }] });
+
+    observer.onChunk({ kind: 'turn-started', origin: 'agent' });
+    await vi.waitFor(() => expect(session.getSnapshot().turnNotice).toBe('another client is running a turn'));
+    observer.onChunk({ kind: 'turn-ended', origin: 'agent' });
+    await vi.waitFor(() => expect(session.getSnapshot().turnNotice).toBeNull());
+    expect(session.getSnapshot().busy).toBe(true);
+    expect(session.getSnapshot().messages).toEqual(optimistic);
+    expect(orchestrator.transcript).not.toHaveBeenCalled();
+
+    const durable: ChatTimelineItem[] = [
+      { id: 'foreign', role: 'assistant', steps: [{ kind: 'text', text: 'foreign output that must be re-read' }], createdAt: 1 },
+    ];
+    let finishReload: (items: ChatTimelineItem[]) => void = () => undefined;
+    orchestrator.transcript.mockImplementationOnce(() => new Promise((resolve) => { finishReload = resolve; }));
+
+    // STOP has no local onDone: cancellation itself must reconcile the owed output.
+    expect(session.cancel()).toEqual(queued);
+    expect(queued.map((message) => message.text)).toEqual(['return this queued message']);
+    expect(session.getSnapshot().queued).toEqual([]);
+    expect(session.takeReturned()).toEqual([]);
+    expect(orchestrator.send).toHaveBeenCalledOnce();
+    expect(session.getSnapshot().messages.at(-1)).toMatchObject({ role: 'assistant', streaming: false, stopped: true });
+    expect(orchestrator.transcript).toHaveBeenCalledOnce();
+    expect(session.getSnapshot().busy).toBe(true);
+
+    finishReload(durable);
+    await vi.waitFor(() => expect(session.getSnapshot().messages).toEqual(durable));
+    expect(session.getSnapshot().busy).toBe(false);
+    expect(session.getSnapshot().queued).toEqual([]);
+    expect(session.cancel()).toEqual([]);
+    expect(orchestrator.send).toHaveBeenCalledOnce();
+    expect(orchestrator.transcript).toHaveBeenCalledOnce();
+    session.dispose();
+  });
 });
 
 describe('ChatSession live agent-turn rendering', () => {
