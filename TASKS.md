@@ -89,8 +89,8 @@ one commit (T5.6, 2026-11-23). What remains is under Later.
 
 **Evidence:** a whole-codebase architecture review on 2026-11-25 (`main` @
 `31dd0ff`) found six places where a shallow or duplicated module could be
-replaced by one deep module. T6.1–T6.3 landed on 2026-11-25, and T6.7 is
-a confirmed follow-up from T6.1 and T6.2. T6.4–T6.6 are candidates: each is
+replaced by one deep module. T6.1–T6.3 landed on 2026-11-25, and T6.7 (two
+transcript-reload races) on 2026-11-26. T6.4–T6.6 are candidates: each is
 explored with the owner first, and is either given acceptance criteria or
 dropped.
 
@@ -99,27 +99,6 @@ Rules for every slice:
 - Tests go through the new module's interface, not its internals.
 - No decision in force changes. Any slice touching a file that
   `tools/pi-upkeep` imports also runs `verify:tools`.
-
-### T6.7 ChatSession transcript-reload races
-
-**Evidence:** both were found during T6.2 and its code review, carried over
-unchanged by the refactor and not yet reproduced.
-- `reload-settled` carries no token saying which reload it answers. A reload
-  still in flight when the tab switches conversations can replace the new
-  chat's transcript with the old one, and free the queue early
-  (`src/features/chat/turn-state.ts`, `reload-settled`).
-- `cancel` clears `reloadOwed`. A foreign turn that ended under the stopped
-  turn is then not re-read, so its output stays hidden until a later reload
-  (`turn-state.ts`, `cancel`).
-
-**Acceptance:**
-- A test reproduces each case against `ChatSession`, or shows it can't
-  happen.
-- Each real case is fixed in the reducer (for example, by tagging each
-  reload), and its test is kept as a regression test.
-- `verify` passes.
-
-Queued in Helmraiser on 2026-11-26 as `fix-chat-reload-races`.
 
 ### T6.4 One external-CLI runner (explore)
 
