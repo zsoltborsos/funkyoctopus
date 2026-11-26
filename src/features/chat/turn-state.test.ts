@@ -22,7 +22,8 @@ const lostRace = (foreignEnded = false, requeue: QueuedMessage | null = msg('ret
   ({ type: 'local-rejected', requeue, foreignEnded });
 const starts = (origin: string | null): TurnEvent => ({ type: 'foreign-started', origin });
 const ends = (origin: string | null): TurnEvent => ({ type: 'foreign-ended', origin });
-const reloaded: TurnEvent = { type: 'reload-settled', transcript: [] };
+type PlaybackEvent = TurnEvent | { type: 'reload-latest' };
+const reloaded = { type: 'reload-latest' } as const;
 const enqueue = (id: string): TurnEvent => ({ type: 'enqueue', message: msg(id) });
 const cancel = { type: 'cancel' } as const;
 const compacts = { type: 'compact-started' } as const;
@@ -45,11 +46,13 @@ const label = (effect: TurnEffect): string => {
 };
 
 /** Feed the events in order; collect every effect and the final view. */
-function play(events: TurnEvent[], from: TurnState = IDLE_TURN) {
+function play(events: PlaybackEvent[], from: TurnState = IDLE_TURN) {
   let state = from;
   const effects: string[] = [];
   for (const event of events) {
-    const step = reduceTurn(state, event);
+    const step = reduceTurn(state, event.type === 'reload-latest'
+      ? { type: 'reload-settled', reloadId: state.reloadId, transcript: [] }
+      : event);
     state = step.state;
     effects.push(...step.effects.map(label));
   }
@@ -58,7 +61,7 @@ function play(events: TurnEvent[], from: TurnState = IDLE_TURN) {
 }
 
 interface Row {
-  events: TurnEvent[];
+  events: PlaybackEvent[];
   busy: boolean;
   notice: string | null;
   queued: string[];
@@ -262,7 +265,7 @@ describe('turn state: the queue (decision 10)', () => {
 
   it('is dropped, with all turn tracking, by a conversation switch', () => {
     const result = play([own, enqueue('a'), starts('cli-1'), { type: 'reset' }]);
-    expect(result.state).toEqual(IDLE_TURN);
+    expect(result.state).toEqual({ ...IDLE_TURN, reloadId: 1 });
     expect(result.effects).toEqual([]);
   });
 });
@@ -294,12 +297,52 @@ describe('turn state: the settled reload', () => {
   it('carries the transcript it read, or null for a failed read, to be shown', () => {
     const transcript: ChatTimelineItem[] = [{ id: 'u', role: 'user', steps: [], createdAt: 1 }];
     const held = play([starts('cli-1'), ends('cli-1')]).state;
-    expect(reduceTurn(held, { type: 'reload-settled', transcript }).effects).toEqual([
+    expect(reduceTurn(held, { type: 'reload-settled', reloadId: held.reloadId, transcript }).effects).toEqual([
       { kind: 'show-transcript', transcript },
     ]);
-    expect(reduceTurn(held, { type: 'reload-settled', transcript: null }).effects).toEqual([
+    expect(reduceTurn(held, { type: 'reload-settled', reloadId: held.reloadId, transcript: null }).effects).toEqual([
       { kind: 'show-transcript', transcript: null },
     ]);
+  });
+
+  it('tags successive reloads and only the latest can show its transcript and drain', () => {
+    const first = reduceTurn(IDLE_TURN, ends('cli-1'));
+    expect(first.state.reloadId).toBe(1);
+    expect(first.effects).toEqual([{ kind: 'reload', reloadId: first.state.reloadId }]);
+    const second = reduceTurn(first.state, compacted);
+    expect(second.state.reloadId).toBe(2);
+    expect(second.effects).toEqual([{ kind: 'reload', reloadId: second.state.reloadId }]);
+    const queued = reduceTurn(second.state, enqueue('b')).state;
+    const transcript: ChatTimelineItem[] = [{ id: 'current', role: 'user', steps: [], createdAt: 1 }];
+    for (const staleTranscript of [transcript, null]) {
+      const stale = reduceTurn(queued, { type: 'reload-settled', reloadId: first.state.reloadId, transcript: staleTranscript });
+      expect(stale.state).toBe(queued);
+      expect(stale.effects).toEqual([]);
+    }
+    const latest = reduceTurn(queued, { type: 'reload-settled', reloadId: second.state.reloadId, transcript });
+    expect(latest.effects).toEqual([{ kind: 'show-transcript', transcript }, { kind: 'start', message: msg('b') }]);
+    expect(latest.state).toEqual({ ...queued, local: 'turn', held: null, queue: [] });
+  });
+
+  it.each<TurnEvent>([{ type: 'reset' }, switched])('%s invalidates earlier reads, even under a new local turn', (boundary) => {
+    const pending = play([starts('cli-1'), ends('cli-1')]).state;
+    const switchedState = reduceTurn(reduceTurn(pending, switches).state, boundary).state;
+    expect(switchedState.reloadId).toBe(pending.reloadId + 1);
+    for (const state of [switchedState, reduceTurn(switchedState, own).state]) {
+      const stale = reduceTurn(state, { type: 'reload-settled', reloadId: pending.reloadId, transcript: [] });
+      expect(stale.state).toBe(state);
+      expect(stale.state.reloadOwed).toBe(false);
+      expect(stale.effects).toEqual([]);
+    }
+  });
+
+  it('keeps the generation after a failed switch so its conversation can still reload', () => {
+    const pending = play([starts('cli-1'), ends('cli-1')]).state;
+    const failed = play([switches, switchFailed], pending).state;
+    expect(failed.reloadId).toBe(pending.reloadId);
+    const settled = reduceTurn(failed, { type: 'reload-settled', reloadId: pending.reloadId, transcript: [] });
+    expect(settled.effects).toEqual([{ kind: 'show-transcript', transcript: [] }]);
+    expect(turnView(settled.state).busy).toBe(false);
   });
 
   it('counts a foreign origin once however often its start is seen', () => {

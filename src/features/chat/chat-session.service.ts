@@ -836,14 +836,14 @@ export class ChatSession {
    * Re-read the durable transcript after a foreign turn or a compaction. The
    * turn state decides whether it is shown and whether the queue may drain.
    */
-  private async reload(): Promise<void> {
+  private async reload(reloadId: number): Promise<void> {
     let transcript: ChatTimelineItem[] | null = null;
     try {
       transcript = await this.orchestrator.transcript();
     } catch {
       // Transcript reconciliation is best effort; never strand queued input.
     }
-    this.dispatch({ type: 'reload-settled', transcript });
+    this.dispatch({ type: 'reload-settled', reloadId, transcript });
   }
 
   /** Show a settled reload, then finish the turn notifications deferred behind it. */
@@ -879,7 +879,7 @@ export class ChatSession {
           this.openTurn(effect.message.text, effect.message.opts, effect.message.images);
           break;
         case 'reload':
-          reloaded = this.reload();
+          reloaded = this.reload(effect.reloadId);
           break;
         case 'show-transcript':
           this.showReload(effect.transcript);

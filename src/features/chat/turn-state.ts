@@ -42,6 +42,8 @@ export interface TurnState {
   readonly foreign: readonly TurnOrigin[];
   /** A foreign turn ended while this tab held the chat: re-read the transcript once that hold ends. */
   readonly reloadOwed: boolean;
+  /** Latest reload/invalidation generation; not a durable conversation identity. */
+  readonly reloadId: number;
   /**
    * With no turn of its own open, the chat stays busy until the next
    * transcript reload settles. That happens after its send lost the race to a
@@ -72,8 +74,8 @@ export type TurnEvent =
   | { type: 'foreign-ended'; origin: TurnOrigin }
   /** A reconnect may have missed foreign ends: forget the open ones, and a hold left waiting on one. */
   | { type: 'foreign-forgotten' }
-  /** A transcript re-read finished: null when it failed. */
-  | { type: 'reload-settled'; transcript: ChatTimelineItem[] | null }
+  /** The tagged re-read finished (null on failure); stale generations are ignored. */
+  | { type: 'reload-settled'; reloadId: number; transcript: ChatTimelineItem[] | null }
   /**
    * STOP: this tab lets go of its turn and empties the queue. The caller takes
    * the queue first, to hand it back. A compaction cannot be cancelled.
@@ -103,8 +105,8 @@ export type TurnEvent =
 export type TurnEffect =
   /** Send this queued message as a turn; the state already counts it as this tab's. */
   | { kind: 'start'; message: QueuedMessage }
-  /** Re-read the transcript, then dispatch `reload-settled`. */
-  | { kind: 'reload' }
+  /** Re-read the transcript, then dispatch `reload-settled` with this same reloadId. */
+  | { kind: 'reload'; reloadId: number }
   /** The settled reload is current: show it, and finish the turn notifications deferred behind it. */
   | { kind: 'show-transcript'; transcript: ChatTimelineItem[] | null }
   /** A foreign turn ended under this tab's own turn: its live partial message must not stay on screen. */
@@ -129,7 +131,7 @@ export interface TurnView {
   queued: QueuedMessage[];
 }
 
-export const IDLE_TURN: TurnState = { local: 'idle', foreign: [], reloadOwed: false, held: null, queue: [] };
+export const IDLE_TURN: TurnState = { local: 'idle', foreign: [], reloadOwed: false, reloadId: 0, held: null, queue: [] };
 
 const isBusy = (state: TurnState): boolean =>
   state.local !== 'idle' || state.foreign.length > 0 || state.held !== null;
@@ -188,6 +190,7 @@ export function reduceTurn(state: TurnState, event: TurnEvent): TurnStep {
       return foreignGone({ ...state, foreign: [] }, true, [{ kind: 'drop-agent-partial' }]);
     }
     case 'reload-settled':
+      if (event.reloadId !== state.reloadId) return { state, effects: [] };
       // A turn of this tab's own opened while the reload was out: it reloads again when it ends.
       if (state.local !== 'idle') return { state: { ...state, reloadOwed: true }, effects: [] };
       return drain({ ...state, held: null }, [{ kind: 'show-transcript', transcript: event.transcript }]);
@@ -206,7 +209,7 @@ export function reduceTurn(state: TurnState, event: TurnEvent): TurnStep {
         effects: state.queue.length > 0 ? [{ kind: 'hand-back', messages: state.queue }] : [],
       };
     case 'switch-ended': {
-      if (!event.failed) return drain({ ...IDLE_TURN, queue: state.queue }, []);
+      if (!event.failed) return drain({ ...IDLE_TURN, reloadId: state.reloadId + 1, queue: state.queue }, []);
       if (state.local !== 'switch') return { state, effects: [] };
       const effects: TurnEffect[] = state.queue.length > 0 ? [{ kind: 'hand-back', messages: state.queue }] : [];
       const next: TurnState = { ...state, local: 'idle', queue: [] };
@@ -214,7 +217,7 @@ export function reduceTurn(state: TurnState, event: TurnEvent): TurnStep {
       return state.reloadOwed ? reload({ ...next, held: 'quiet' }, effects) : { state: next, effects };
     }
     case 'reset':
-      return { state: IDLE_TURN, effects: [] };
+      return { state: { ...IDLE_TURN, reloadId: state.reloadId + 1 }, effects: [] };
     case 'enqueue':
       return { state: { ...state, queue: [...state.queue, event.message] }, effects: [] };
     case 'dequeue':
@@ -234,7 +237,8 @@ function foreignGone(next: TurnState, wasBusy: boolean, effects: TurnEffect[]): 
 }
 
 function reload(next: TurnState, effects: TurnEffect[]): TurnStep {
-  return { state: { ...next, reloadOwed: false }, effects: [...effects, { kind: 'reload' }] };
+  const reloadId = next.reloadId + 1;
+  return { state: { ...next, reloadOwed: false, reloadId }, effects: [...effects, { kind: 'reload', reloadId }] };
 }
 
 /** Start the oldest queued message if nothing holds the chat any more. */

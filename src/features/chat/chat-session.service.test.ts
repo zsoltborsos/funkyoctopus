@@ -662,6 +662,57 @@ describe('ChatSession shared-session following', () => {
   });
 });
 
+describe('transcript reload races', () => {
+  it('a reload that settles after the tab switched conversations is not shown', async () => {
+    const orchestrator = fakeOrchestrator();
+    const oldTranscript: ChatTimelineItem[] = [
+      { id: 'old', role: 'assistant', steps: [{ kind: 'text', text: 'old conversation' }], createdAt: 1 },
+    ];
+    const newTranscript: ChatTimelineItem[] = [
+      { id: 'new', role: 'user', steps: [{ kind: 'text', text: 'new conversation' }], createdAt: 2 },
+    ];
+    let finishOld: (items: ChatTimelineItem[]) => void = () => undefined;
+    let finishCurrent: (items: ChatTimelineItem[]) => void = () => undefined;
+    orchestrator.transcript
+      .mockImplementationOnce(() => new Promise((resolve) => { finishOld = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { finishCurrent = resolve; }));
+    const compact = vi.fn<ChatOrchestrator['compact']>(() => Promise.resolve({ compacted: true }));
+    const session = new ChatSession({ ...orchestrator, compact } as unknown as ChatOrchestrator, undefined, 'tab-1');
+    const observer = orchestrator.observeHandlers[0]!;
+
+    observer.onChunk({ kind: 'turn-started', origin: 'cli-1' });
+    observer.onChunk({ kind: 'turn-ended', origin: 'cli-1' });
+    await vi.waitFor(() => expect(orchestrator.transcript).toHaveBeenCalledOnce());
+
+    orchestrator.openChat.mockResolvedValue({ items: newTranscript });
+    await session.openChat('/sessions/new.jsonl');
+    expect(session.getSnapshot().messages).toEqual(newTranscript);
+
+    // The current reload holds an idle tab: a stale settle must not free its queue.
+    const compacted = session.compact();
+    await vi.waitFor(() => expect(orchestrator.transcript).toHaveBeenCalledTimes(2));
+    session.send('queued after switching');
+    const queued = session.getSnapshot().queued;
+    expect(queued.map((message) => message.text)).toEqual(['queued after switching']);
+    expect(orchestrator.send).not.toHaveBeenCalled();
+
+    finishOld(oldTranscript);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(session.getSnapshot().messages).toEqual(newTranscript);
+    expect(session.getSnapshot()).toMatchObject({ busy: true, turnNotice: 'compacting the conversation… (it cannot be stopped from here)' });
+    expect(session.getSnapshot().queued).toEqual(queued);
+    expect(orchestrator.send).not.toHaveBeenCalled();
+
+    finishCurrent(newTranscript);
+    await compacted;
+    expect(orchestrator.send).toHaveBeenCalledExactlyOnceWith('queued after switching', expect.anything(), undefined, [], 'tab-1');
+    expect(session.getSnapshot().queued).toEqual([]);
+    expect(session.getSnapshot().messages.slice(0, newTranscript.length)).toEqual(newTranscript);
+    orchestrator.sendHandlers[0]!.onDone();
+    session.dispose();
+  });
+});
+
 describe('ChatSession live agent-turn rendering', () => {
   /** A wrapped observation chunk of one piece of the agent's own run. */
   const agentChunk = (chunk: ChatChunk): ChatChunk => ({
