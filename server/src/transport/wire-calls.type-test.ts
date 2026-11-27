@@ -79,3 +79,44 @@ export function assertSidecarWireContract(registry: MethodRegistry, client: FoCl
   void [parsedPath, parsedText, wrongParser, stillAssignable, missingNewField, missingCallField, missingStreamField, undeclaredField];
   void resolved;
 }
+
+/** Inferred parser tables must track field types and method retirement too. */
+export function assertExactWireParamsContract(): void {
+  type WidenedCalls = Omit<WireCalls, 'chat.create'> & {
+    'chat.create': {
+      params: Omit<WireCalls['chat.create']['params'], 'kind'> & {
+        kind: WireCalls['chat.create']['params']['kind'] | 'another-engine';
+      };
+    };
+  };
+  // @ts-expect-error — an unchanged parser cannot cover a new engine kind.
+  const narrowCall: CompleteParamsParsers<WidenedCalls, typeof WIRE_PARAMS> = WIRE_PARAMS;
+
+  type WidenedStreams = Omit<WireStreams, 'chat.send'> & {
+    'chat.send': {
+      params: Omit<WireStreams['chat.send']['params'], 'effort'> & { effort?: string | null };
+    };
+  };
+  // @ts-expect-error — optional field types must match in both directions too.
+  const narrowStream: CompleteParamsParsers<WidenedStreams, typeof WIRE_STREAM_PARAMS> = WIRE_STREAM_PARAMS;
+
+  type RetiredCalls = Omit<WireCalls, 'chat.exists'>;
+  // @ts-expect-error — retiring a call must also retire its parser.
+  const staleCall: CompleteParamsParsers<RetiredCalls, typeof WIRE_PARAMS> = WIRE_PARAMS;
+  type RetiredStreams = Omit<WireStreams, 'chat.observe'>;
+  // @ts-expect-error — retiring a stream must also retire its parser.
+  const staleStream: CompleteParamsParsers<RetiredStreams, typeof WIRE_STREAM_PARAMS> = WIRE_STREAM_PARAMS;
+
+  const missingCall: Omit<typeof WIRE_PARAMS, 'chat.exists'> = WIRE_PARAMS;
+  // @ts-expect-error — every declared call must have a parser.
+  const incompleteCall: CompleteParamsParsers<WireCalls, typeof missingCall> = missingCall;
+  const missingStream: Omit<typeof WIRE_STREAM_PARAMS, 'chat.observe'> = WIRE_STREAM_PARAMS;
+  // @ts-expect-error — every declared stream must have a parser.
+  const incompleteStream: CompleteParamsParsers<WireStreams, typeof missingStream> = missingStream;
+
+  const noParamsCall = { ...WIRE_PARAMS, 'system.health': () => undefined };
+  const validCall: CompleteParamsParsers<WireCalls, typeof noParamsCall> = noParamsCall;
+  const noParamsStream = { ...WIRE_STREAM_PARAMS, 'helmraiser.observe': () => undefined };
+  const validStream: CompleteParamsParsers<WireStreams, typeof noParamsStream> = noParamsStream;
+  void [narrowCall, narrowStream, staleCall, staleStream, incompleteCall, incompleteStream, validCall, validStream];
+}

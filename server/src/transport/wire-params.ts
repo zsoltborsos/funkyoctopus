@@ -15,18 +15,22 @@ import { isEntryId } from '../leeboard/reads.ts';
 export type ParamsParser<P> = (raw: unknown) => P;
 
 // No-params methods intentionally return undefined rather than an empty record.
-type ParamsKeys<P> = [P] extends [Record<string, never> | undefined] ? never : keyof P;
+type ParsedParams<P> = [P] extends [Record<string, never> | undefined] ? undefined : P;
 
-/** Check inferred output keys before widening the tables; exported for type tests. */
+/** Check inferred output types and table keys before widening; exported for type tests. */
 export type CompleteParamsParsers<
   Contract extends { [M in keyof Contract]: { params: unknown } },
+  // This constraint checks parsed -> declared assignability and missing methods.
   Parsers extends { [M in keyof Contract]: ParamsParser<Contract[M]['params']> },
 > = {
   readonly [M in keyof Contract]: [
-    Exclude<ParamsKeys<ReturnType<Parsers[M]>>, ParamsKeys<Contract[M]['params']>>
-    | Exclude<ParamsKeys<Contract[M]['params']>, ParamsKeys<ReturnType<Parsers[M]>>>,
-  ] extends [never] ? Parsers[M] : never;
-};
+    Exclude<keyof ParsedParams<ReturnType<Parsers[M]>>, keyof ParsedParams<Contract[M]['params']>>
+    | Exclude<keyof ParsedParams<Contract[M]['params']>, keyof ParsedParams<ReturnType<Parsers[M]>>>,
+  ] extends [never]
+    // Check declared -> parsed too: a widened protocol field needs a parser update.
+    ? [ParsedParams<Contract[M]['params']>] extends [ParsedParams<ReturnType<Parsers[M]>>] ? Parsers[M] : never
+    : never;
+} & { readonly [M in Exclude<keyof Parsers, keyof Contract>]: never };
 
 function fail(method: string, field: string, problem: string): never {
   throw new WireCallError(`${method}: ${field} ${problem}`, BAD_PARAMS);
