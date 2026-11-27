@@ -16,6 +16,9 @@ export const UNAVAILABLE_CODES = {
 
 export type UnavailableCode = (typeof UNAVAILABLE_CODES)[keyof typeof UNAVAILABLE_CODES];
 
+/** Malformed method params, rejected before the handler runs. */
+export const BAD_PARAMS = 'bad_params';
+
 /** `projects.resolve`: the path is missing or not a directory (not a transport failure). */
 export const FOLDER_NOT_FOUND = 'folder_not_found';
 

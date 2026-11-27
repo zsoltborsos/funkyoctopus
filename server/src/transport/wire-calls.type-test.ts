@@ -1,6 +1,7 @@
 import type { ChatChunk, ProjectOption } from '../../../src/shared/transport/protocol.ts';
 import type { FoClient } from '../cli/fo-client.ts';
 import { MethodRegistry } from './registry.ts';
+import { WIRE_PARAMS, WIRE_STREAM_PARAMS, type ParamsParser } from './wire-params.ts';
 
 const project: ProjectOption = {
   id: 'fo',
@@ -54,5 +55,10 @@ export function assertSidecarWireContract(registry: MethodRegistry, client: FoCl
   // @ts-expect-error — CLI params must match the selected method.
   void client.call('projects.resolve', { root: null });
 
+  const parsedPath: { path: string } = WIRE_PARAMS['projects.resolve']({ path: '/work/fo' });
+  const parsedText: string = WIRE_STREAM_PARAMS['chat.send']({ chatId: 'main', text: '' }).text;
+  // @ts-expect-error — a parser cannot return a different method's params.
+  const wrongParser: ParamsParser<{ path: string }> = WIRE_PARAMS['chat.current'];
+  void [parsedPath, parsedText, wrongParser];
   void resolved;
 }

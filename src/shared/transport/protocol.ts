@@ -1053,7 +1053,8 @@ export interface HelmraiserWorker {
 }
 
 /** Older output omits lens; consumers treat it as state. */
-export type HelmraiserScoutLens = 'state' | 'docs' | 'tests' | 'guardrails';
+export const HELMRAISER_SCOUT_LENSES = ['state', 'docs', 'tests', 'guardrails'] as const;
+export type HelmraiserScoutLens = (typeof HELMRAISER_SCOUT_LENSES)[number];
 export type HelmraiserScoutSettingsSource = 'ledger' | 'config' | 'default';
 export interface HelmraiserScoutSettings {
   lenses: Record<HelmraiserScoutLens, {
@@ -1149,10 +1150,12 @@ export interface HelmraiserStatusLanded {
 }
 
 /** The windows `helmraiser report --since` accepts. */
-export type HelmraiserReportWindow = '24h' | '7d' | '30d';
+export const HELMRAISER_REPORT_WINDOWS = ['24h', '7d', '30d'] as const;
+export type HelmraiserReportWindow = (typeof HELMRAISER_REPORT_WINDOWS)[number];
 
 /** The windows `helmraiser stats --since` accepts. */
-export type HelmraiserStatsWindow = '24h' | '7d' | '30d' | '90d' | 'all';
+export const HELMRAISER_STATS_WINDOWS = ['24h', '7d', '30d', '90d', 'all'] as const;
+export type HelmraiserStatsWindow = (typeof HELMRAISER_STATS_WINDOWS)[number];
 
 /** Run counts by outcome; `active` is every nonterminal status that is not awaiting approval. */
 export interface HelmraiserStatsRunCounts {
