@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SpawnLike } from './cli.ts';
+import type { SpawnFn } from '../util/run-command.ts';
 
 async function loadConfig() {
   vi.resetModules();
@@ -36,7 +36,7 @@ describe('Helmraiser configuration', () => {
         stdout: new EventEmitter(), stderr: new EventEmitter(), kill: vi.fn(() => true),
       });
       const spawn = vi.fn(() => child);
-      const pending = runHelmraiserJson(['status', '--json'], { spawnFn: spawn as unknown as SpawnLike });
+      const pending = runHelmraiserJson(['status', '--json'], { spawnFn: spawn as SpawnFn });
       child.stdout.emit('data', Buffer.from('{}'));
       child.emit('close', 0);
       await expect(pending).resolves.toEqual({});

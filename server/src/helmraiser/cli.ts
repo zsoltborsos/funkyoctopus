@@ -1,5 +1,4 @@
-import { spawn } from 'node:child_process';
-import type { ChildProcess } from 'node:child_process';
+import { nodeSpawn, runCommand, type SpawnFn } from '../util/run-command.ts';
 import { config } from '../config.ts';
 import { setBackend } from '../health.ts';
 import { messageOf } from '../util/errors.ts';
@@ -26,9 +25,6 @@ import type {
   HelmraiserStatus,
 } from '../../../src/shared/transport/protocol.ts';
 
-/** Injectable spawn so hermetic tests never run a real helmraiser binary. */
-export type SpawnLike = typeof import('node:child_process').spawn;
-
 /** Retained stdout ceiling; a bigger payload means helmraiser answered wrongly. */
 const MAX_STDOUT_BYTES = 4 * 1024 * 1024;
 /** Retained stderr tail, for the exit-message line. */
@@ -37,7 +33,7 @@ const MAX_STDERR_BYTES = 8 * 1024;
 export interface RunHelmraiserJsonOptions {
   cwd?: string;
   bin?: string;
-  spawnFn?: SpawnLike;
+  spawnFn?: SpawnFn;
   timeoutMs?: number;
   /**
    * For JSONL output (`helmraiser log --json`): resolve `{ lines, total }` with the
@@ -99,10 +95,6 @@ export type HelmraiserJsonRunner = <T>(
   options?: RunHelmraiserJsonOptions,
 ) => Promise<T>;
 
-function codeOf(error: NodeJS.ErrnoException): string | undefined {
-  return typeof error.code === 'string' ? error.code : undefined;
-}
-
 /**
  * Helmraiser reports a failed command as exit 1 with `{"error": "…"}` on stdout
  * and nothing on stderr. Returns that error text, but only for a JSON object
@@ -145,122 +137,81 @@ function lastNonEmptyLine(text: string): string {
  */
 export async function runHelmraiserJson<T>(
   args: string[],
-  { bin = config.helmraiserBin, spawnFn = spawn, timeoutMs = 30_000, cwd, tailLines }: RunHelmraiserJsonOptions = {},
+  { bin = config.helmraiserBin, spawnFn = nodeSpawn, timeoutMs = 30_000, cwd, tailLines }: RunHelmraiserJsonOptions = {},
 ): Promise<T> {
-  const child = spawnFn(bin, args, {
-    stdio: ['ignore', 'pipe', 'pipe'],
+  let stdoutSize = 0;
+  const stdoutChunks: Buffer[] = [];
+  const lineWindow = tailLines === undefined ? null : new LineWindow(tailLines);
+  let overflowMessage: string | undefined;
+  const outcome = await runCommand({ spawn: spawnFn }, {
+    command: bin,
+    args,
+    timeoutMs,
+    maxOutputBytes: MAX_STDERR_BYTES,
     ...(cwd !== undefined ? { cwd } : {}),
-  }) as ChildProcess & {
-    stdout: NodeJS.ReadableStream | null;
-    stderr: NodeJS.ReadableStream | null;
-  };
-
-  return new Promise<T>((resolvePromise, reject) => {
-    let settled = false;
-    let stdoutSize = 0;
-    const stdoutChunks: Buffer[] = [];
-    const lineWindow = tailLines === undefined ? null : new LineWindow(tailLines);
-    let stderr = Buffer.alloc(0);
-
-    const timer = setTimeout(() => {
-      child.kill('SIGTERM');
-      settle(() => reject(new WireCallError(
-        `helmraiser ${args[0]} timed out after ${timeoutMs / 1000} s`,
-        'helmraiser_cli_error',
-      )));
-    }, timeoutMs);
-
-    function settle(fn: () => void): void {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      fn();
-    }
-
-    child.stdout?.on('data', (chunk: Buffer) => {
+    onStdout: (chunk) => {
+      if (overflowMessage !== undefined) return overflowMessage;
       if (lineWindow) {
         // Only the tail is retained, so the total is unbounded; one line is not.
         if (lineWindow.push(chunk) > MAX_STDOUT_BYTES) {
-          child.kill('SIGTERM');
-          settle(() => reject(new WireCallError(
-            `helmraiser ${args[0]} produced a line longer than 4 MiB`,
-            'helmraiser_bad_output',
-          )));
+          overflowMessage = `helmraiser ${args[0]} produced a line longer than 4 MiB`;
         }
-        return;
-      }
-      stdoutSize += chunk.length;
-      if (stdoutSize > MAX_STDOUT_BYTES) {
-        child.kill('SIGTERM');
-        settle(() => reject(new WireCallError(
-          `helmraiser ${args[0]} produced more than 4 MiB of stdout`,
-          'helmraiser_bad_output',
-        )));
-        return;
-      }
-      stdoutChunks.push(chunk);
-    });
-    child.stderr?.on('data', (chunk: Buffer) => {
-      // Byte-accurate tail: a chunk boundary must not split the retained text.
-      stderr = Buffer.concat([stderr, chunk]);
-      if (stderr.length > MAX_STDERR_BYTES) {
-        stderr = stderr.subarray(stderr.length - MAX_STDERR_BYTES);
-      }
-    });
-
-    child.on('error', (error: NodeJS.ErrnoException) => {
-      if (codeOf(error) === 'ENOENT') {
-        settle(() => reject(new WireCallError(
-          `Helmraiser CLI not found: ${bin}`,
-          UNAVAILABLE_CODES.helmraiser,
-        )));
       } else {
-        settle(() => reject(new WireCallError(
-          `helmraiser ${args[0]} failed to start: ${error.message}`,
-          'helmraiser_cli_error',
-        )));
+        stdoutSize += chunk.length;
+        if (stdoutSize > MAX_STDOUT_BYTES) {
+          overflowMessage = `helmraiser ${args[0]} produced more than 4 MiB of stdout`;
+        } else {
+          stdoutChunks.push(chunk);
+        }
       }
-    });
-
-    child.on('close', (code: number | null) => {
-      settle(() => {
-        if (code === 0 && lineWindow) {
-          resolvePromise(lineWindow.finish() as T);
-          return;
-        }
-        if (code === 0) {
-          // Decode once over the complete bytes, so a chunk boundary cannot
-          // split a multibyte UTF-8 character in a status title.
-          const stdout = Buffer.concat(stdoutChunks).toString('utf8');
-          try {
-            resolvePromise(JSON.parse(stdout) as T);
-          } catch (error) {
-            reject(new WireCallError(
-              `helmraiser ${args.join(' ')} did not produce JSON: ${error instanceof Error ? error.message : String(error)}`,
-              'helmraiser_bad_output',
-            ));
-          }
-          return;
-        }
-        // Helmraiser's own failure envelope wins: it names the run/task that
-        // failed, where stderr is often empty.
-        const jsonError = stdoutErrorMessage(
-          lineWindow ? lineWindow.finish().lines.join('\n') : Buffer.concat(stdoutChunks).toString('utf8'),
-        );
-        if (jsonError !== undefined) {
-          reject(new WireCallError(
-            `helmraiser ${args[0]} failed: ${jsonError}`,
-            'helmraiser_cli_error',
-          ));
-          return;
-        }
-        reject(new WireCallError(
-          `helmraiser ${args[0]} exited ${code}: ${lastNonEmptyLine(stderr.toString('utf8'))}`,
-          'helmraiser_cli_error',
-        ));
-      });
-    });
+      return overflowMessage;
+    },
   });
+
+  if (outcome.kind === 'error') {
+    if (outcome.code === 'ENOENT') {
+      throw new WireCallError(`Helmraiser CLI not found: ${bin}`, UNAVAILABLE_CODES.helmraiser);
+    }
+    throw new WireCallError(
+      `helmraiser ${args[0]} failed to start: ${outcome.message}`,
+      'helmraiser_cli_error',
+    );
+  }
+  if (outcome.kind === 'terminated') {
+    if (outcome.reason === 'output') {
+      throw new WireCallError(outcome.message, 'helmraiser_bad_output');
+    }
+    throw new WireCallError(
+      `helmraiser ${args[0]} timed out after ${timeoutMs / 1000} s`,
+      'helmraiser_cli_error',
+    );
+  }
+  if (outcome.code === 0 && lineWindow) return lineWindow.finish() as T;
+  // Decode once after close, so a chunk boundary cannot split a multibyte
+  // UTF-8 character in a status title.
+  const stdout = lineWindow
+    ? lineWindow.finish().lines.join('\n')
+    : Buffer.concat(stdoutChunks).toString('utf8');
+  if (outcome.code === 0) {
+    try {
+      return JSON.parse(stdout) as T;
+    } catch (error) {
+      throw new WireCallError(
+        `helmraiser ${args.join(' ')} did not produce JSON: ${error instanceof Error ? error.message : String(error)}`,
+        'helmraiser_bad_output',
+      );
+    }
+  }
+  // Helmraiser's own failure envelope wins: it names the run/task that
+  // failed, where stderr is often empty.
+  const jsonError = stdoutErrorMessage(stdout);
+  if (jsonError !== undefined) {
+    throw new WireCallError(`helmraiser ${args[0]} failed: ${jsonError}`, 'helmraiser_cli_error');
+  }
+  throw new WireCallError(
+    `helmraiser ${args[0]} exited ${outcome.code}: ${lastNonEmptyLine(outcome.facts.stderr)}`,
+    'helmraiser_cli_error',
+  );
 }
 
 /** The fields of `helmraiser report --json --models` the wire report keeps. */

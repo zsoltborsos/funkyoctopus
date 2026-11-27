@@ -1,8 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 
-import { runHelmraiserJson, HelmraiserCli, MISSING_RECHECK_MS, type SpawnLike } from './cli.ts';
+import { runHelmraiserJson, HelmraiserCli, MISSING_RECHECK_MS } from './cli.ts';
+import { DEFAULT_KILL_GRACE_MS, type SpawnFn } from '../util/run-command.ts';
 import type { HelmraiserStatus } from '../../../src/shared/transport/protocol.ts';
 import { WireCallError } from '../../../src/shared/transport/errors.ts';
 import { backends, setBackend } from '../health.ts';
@@ -27,9 +28,12 @@ function fakeChild(): FakeChild {
 }
 
 function spawnReturning(child: FakeChild) {
-  const spawnFn = vi.fn(() => child);
-  return spawnFn as unknown as SpawnLike & ReturnType<typeof vi.fn>;
+  return vi.fn<SpawnFn>(() => child);
 }
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 /** Spawns a fake child, feeds it stdout, then closes it cleanly. */
 function withCleanClose(args: string[], stdout: string) {
@@ -274,20 +278,80 @@ describe('runHelmraiserJson', () => {
     const child = fakeChild();
     const pending = runHelmraiserJson(['status', '--json'], { bin: 'sq', spawnFn: spawnReturning(child) });
     child.stdout.emit('data', Buffer.alloc(4 * 1024 * 1024 + 1, 0x61));
+    child.emit('close', null, 'SIGTERM');
     await expect(pending).rejects.toMatchObject({ code: 'helmraiser_bad_output' });
     expect(child.kill).toHaveBeenCalledWith('SIGTERM');
   });
 
   it('kills the child and reports the timeout', async () => {
+    vi.useFakeTimers();
     const child = fakeChild();
     const pending = runHelmraiserJson(['status', '--json'], {
       bin: 'sq', spawnFn: spawnReturning(child), timeoutMs: 20,
     });
-    await expect(pending).rejects.toMatchObject({
+    const rejection = expect(pending).rejects.toMatchObject({
       code: 'helmraiser_cli_error',
       message: 'helmraiser status timed out after 0.02 s',
     });
+    await vi.advanceTimersByTimeAsync(20);
+    child.emit('close', null, 'SIGTERM');
+    await rejection;
     expect(child.kill).toHaveBeenCalledWith('SIGTERM');
+  });
+
+  it('a helmraiser child that ignores SIGTERM on timeout is killed and the call settles after it closes', async () => {
+    vi.useFakeTimers();
+    const child = fakeChild();
+    let settled = false;
+    const pending = runHelmraiserJson(['status', '--json'], {
+      spawnFn: spawnReturning(child), timeoutMs: 20,
+    });
+    void pending.then(() => { settled = true; }, () => { settled = true; });
+    const rejection = expect(pending).rejects.toMatchObject({
+      code: 'helmraiser_cli_error', message: 'helmraiser status timed out after 0.02 s',
+    });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(child.kill).toHaveBeenCalledExactlyOnceWith('SIGTERM');
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(DEFAULT_KILL_GRACE_MS);
+    expect(child.kill).toHaveBeenCalledTimes(2);
+    expect(child.kill).toHaveBeenNthCalledWith(2, 'SIGKILL');
+    expect(settled).toBe(false);
+    child.emit('close', null, 'SIGKILL');
+    await rejection;
+    expect(settled).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([undefined, 2])('a helmraiser child that overflows stdout is killed and the call settles after it closes', async (tailLines) => {
+    vi.useFakeTimers();
+    const child = fakeChild();
+    let settled = false;
+    const pending = runHelmraiserJson(['status', '--json'], {
+      spawnFn: spawnReturning(child),
+      ...(tailLines !== undefined ? { tailLines } : {}),
+    });
+    void pending.then(() => { settled = true; }, () => { settled = true; });
+    const rejection = expect(pending).rejects.toMatchObject({
+      code: 'helmraiser_bad_output',
+      message: tailLines === undefined
+        ? 'helmraiser status produced more than 4 MiB of stdout'
+        : 'helmraiser status produced a line longer than 4 MiB',
+    });
+    child.stdout.emit('data', Buffer.alloc(4 * 1024 * 1024, 'x'));
+    child.stdout.emit('data', Buffer.from('x'));
+    expect(child.kill).toHaveBeenCalledExactlyOnceWith('SIGTERM');
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    child.stdout.emit('data', Buffer.from('late output\n'));
+    await vi.advanceTimersByTimeAsync(DEFAULT_KILL_GRACE_MS);
+    expect(child.kill).toHaveBeenCalledTimes(2);
+    expect(child.kill).toHaveBeenNthCalledWith(2, 'SIGKILL');
+    expect(settled).toBe(false);
+    child.emit('close', null, 'SIGKILL');
+    await rejection;
+    expect(settled).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('settles exactly once when error is followed by close', async () => {
@@ -391,6 +455,7 @@ describe('runHelmraiserJson with tailLines (JSONL output)', () => {
     const child = fakeChild();
     const pending = run(child, 2);
     child.stdout.emit('data', Buffer.from('x'.repeat(5 * 1024 * 1024)));
+    child.emit('close', null, 'SIGTERM');
     await expect(pending).rejects.toMatchObject({ code: 'helmraiser_bad_output' });
     expect(child.kill).toHaveBeenCalledWith('SIGTERM');
   });
