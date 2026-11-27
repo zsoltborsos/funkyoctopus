@@ -108,6 +108,12 @@ registration; inbound frames and `fo call` are runtime-validated.
   every 30 s and streams `awaiting` / `failed` / `landed` events. A missing
   CLI is `not_installed`; status answers from memory for 60 s before it
   rechecks.
+- **External CLIs** — `lb`, `helmraiser --json`, the global `pi` and the
+  `claude` CLI reads spawn only through `server/src/util/run-command.ts`:
+  bounded output tails, and a timeout, abort or `onStdout` refusal sends
+  SIGTERM, then SIGKILL after a grace period, and settles once the child has
+  closed. The exceptions are the fire-and-forget `helmraiser abort` launcher
+  (`helmraiser/factory.ts`) and `notify-send` (`helmraiser/desktop-notifier.ts`).
 - **Security** (`server/src/security/`) — tools run without prompts by
   default, with a tiered Vault (`~/.funkyoctopus/vault.json`; the default rule
   blocks `~/.ssh`; `escalate` rules go to an approval broker and show as
@@ -247,11 +253,11 @@ Nothing above is stubbed; every control reaches the sidecar.
   archive repo `funkyoctopus-archive`. Helmraiser and Leeboard are still
   private repos.
 
-## Verification baseline (2026-11-26)
+## Verification baseline (2026-11-27)
 
 - `npm run verify` (`tsc -b` strict + ESLint with `any`/unused as errors +
-  Vitest): 3111 passed, 1 skipped, in 155 files. Vitest took 45.3 s at a
-  load average of about 9 on 8 cores.
+  Vitest): 3136 passed, 1 skipped, in 156 files. Vitest took 43.3 s at a
+  load average of about 8 on 8 cores.
   Two Vitest projects: `browser` (`src/`, jsdom) and `node` (`server/`,
   `scripts/`). The expected skip is the `pi-contract.test.ts` case that only
   runs once pi-crew binds per session (decision 13).

@@ -89,62 +89,16 @@ one commit (T5.6, 2026-11-23). What remains is under Later.
 
 **Evidence:** a whole-codebase architecture review on 2026-11-25 (`main` @
 `31dd0ff`) found six places where a shallow or duplicated module could be
-replaced by one deep module. T6.1–T6.3 landed on 2026-11-25, and T6.7 (two
-transcript-reload races) on 2026-11-26. T6.4–T6.6 are candidates: each is
-explored with the owner first, and is either given acceptance criteria or
-dropped.
+replaced by one deep module. T6.1–T6.3 landed on 2026-11-25, T6.7 (two
+transcript-reload races) on 2026-11-26 and T6.4 (one external-CLI runner) on
+2026-11-27. T6.5–T6.6 are candidates: each is explored with the owner first,
+and is either given acceptance criteria or dropped.
 
 Rules for every slice:
 - Behaviour-preserving unless a bug is reproduced first with a regression test.
 - Tests go through the new module's interface, not its internals.
 - No decision in force changes. Any slice touching a file that
   `tools/pi-upkeep` imports also runs `verify:tools`.
-
-### T6.4 One external-CLI runner
-
-**Evidence:** four bounded spawn/timeout/ENOENT runners exist:
-- `upkeep/run-command.ts` (`runCommand`): SIGTERM → SIGKILL escalation,
-  abort signal, per-stream tails; used by upkeep, `claude-code/cli.ts`,
-  `scripts/promote-claude-sdk.ts` and `tools/pi-upkeep`.
-- `helmraiser/cli.ts` (`runHelmraiserJson`): SIGTERM only, and it rejects on
-  timeout or oversize before the child closes, so a child that outlived
-  SIGTERM would go unseen.
-- `leeboard/cli.ts` (`createLbRunner`, over `execFile`): SIGTERM only.
-- `upkeep/upkeep.ts` (`runPiCommand`): SIGTERM on abort, no escalation.
-
-No hang has been observed: `helmraiser` and `lb` exit on SIGTERM today. The
-case is one tested process contract instead of four.
-
-Owner decisions (2026-11-27): the full fold, not a per-runner patch.
-`helmraiser/factory.ts` stays out (a fire-and-forget launcher that resolves on
-spawn, a different contract). `runCommand` moves to `server/src/util/`. The
-`lb` runner keeps its resolve-only contract.
-
-**Acceptance:**
-- `runCommand` and `TailBuffer` live in `server/src/util/`; every importer
-  (sidecar, `scripts/`, `tools/pi-upkeep`) and the `verify:tools` trigger list
-  in `AGENTS.md` point there. No file under `server/src/upkeep/` re-exports
-  them.
-- `runCommand` gains one optional stdout hook that sees each chunk and can end
-  the run as failed; no Helmraiser-specific option is added to it.
-- `runHelmraiserJson`, the `lb` runner and `runPiCommand` spawn only through
-  `runCommand`. Each keeps its current public result and error shapes
-  (`helmraiser_unavailable` / `helmraiser_cli_error` /
-  `helmraiser_bad_output` and their messages; `lb`'s resolved
-  `{code, stdout, stderr}` with `LB_NOT_FOUND` / `LB_TIMED_OUT` and the
-  once-per-process missing warning; `MissingBinaryError` for `pi`), and their
-  existing tests pass, changed only in how the fake spawn is injected and
-  in settling on close rather than at the timeout.
-- A Helmraiser timeout, and its 4 MiB stdout overflow, escalate to SIGKILL and
-  settle only once the child has closed; a regression test shows a child that
-  ignores SIGTERM is killed. The same holds for `lb` on timeout and `pi` on
-  abort.
-- Apart from `helmraiser/factory.ts`, `helmraiser/desktop-notifier.ts` and
-  the runtime-test helper `test/runtime-env.ts`, no file under `server/src/`
-  imports `node:child_process` other than `util/run-command.ts`.
-- `npm run verify` and `npm run verify:tools` pass.
-
-Queued in Helmraiser on 2026-11-27 as `one-external-cli-runner`.
 
 ### T6.5 Wire methods declared once, with their parser (explore)
 
