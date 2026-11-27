@@ -14,6 +14,20 @@ import { isEntryId } from '../leeboard/reads.ts';
 
 export type ParamsParser<P> = (raw: unknown) => P;
 
+// No-params methods intentionally return undefined rather than an empty record.
+type ParamsKeys<P> = [P] extends [Record<string, never> | undefined] ? never : keyof P;
+
+/** Check inferred output keys before widening the tables; exported for type tests. */
+export type CompleteParamsParsers<
+  Contract extends { [M in keyof Contract]: { params: unknown } },
+  Parsers extends { [M in keyof Contract]: ParamsParser<Contract[M]['params']> },
+> = {
+  readonly [M in keyof Contract]: [
+    Exclude<ParamsKeys<ReturnType<Parsers[M]>>, ParamsKeys<Contract[M]['params']>>
+    | Exclude<ParamsKeys<Contract[M]['params']>, ParamsKeys<ReturnType<Parsers[M]>>>,
+  ] extends [never] ? Parsers[M] : never;
+};
+
 function fail(method: string, field: string, problem: string): never {
   throw new WireCallError(`${method}: ${field} ${problem}`, BAD_PARAMS);
 }
@@ -124,7 +138,7 @@ function images(method: string, raw: unknown): ChatImageAttachment[] {
   });
 }
 
-export const WIRE_PARAMS: { readonly [M in keyof WireCalls]: ParamsParser<WireCalls[M]['params']> } = {
+const callParsers = {
   'system.health': noParams('system.health'),
   'system.upkeep': noParams('system.upkeep'),
   'claude.status': parser('claude.status', (p) => optional('refreshUsage', p.refreshUsage, (raw) => boolean('claude.status', 'refreshUsage', raw))),
@@ -244,7 +258,11 @@ export const WIRE_PARAMS: { readonly [M in keyof WireCalls]: ParamsParser<WireCa
   }),
 };
 
-export const WIRE_STREAM_PARAMS: { readonly [M in keyof WireStreams]: ParamsParser<WireStreams[M]['params']> } = {
+// Keep this check on the inferred table: contextual typing would hide omitted optional fields.
+export const WIRE_PARAMS: { readonly [M in keyof WireCalls]: ParamsParser<WireCalls[M]['params']> } =
+  callParsers satisfies CompleteParamsParsers<WireCalls, typeof callParsers>;
+
+const streamParsers = {
   'chat.send': parser('chat.send', (p) => {
     const id = chatId('chat.send', p);
     const text = string('chat.send', 'text', p.text);
@@ -262,3 +280,6 @@ export const WIRE_STREAM_PARAMS: { readonly [M in keyof WireStreams]: ParamsPars
   'chat.slotsObserve': noParams('chat.slotsObserve'),
   'helmraiser.observe': noParams('helmraiser.observe'),
 };
+
+export const WIRE_STREAM_PARAMS: { readonly [M in keyof WireStreams]: ParamsParser<WireStreams[M]['params']> } =
+  streamParsers satisfies CompleteParamsParsers<WireStreams, typeof streamParsers>;

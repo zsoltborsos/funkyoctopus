@@ -1,7 +1,7 @@
-import type { ChatChunk, ProjectOption } from '../../../src/shared/transport/protocol.ts';
+import type { ChatChunk, ProjectOption, WireCalls, WireStreams } from '../../../src/shared/transport/protocol.ts';
 import type { FoClient } from '../cli/fo-client.ts';
 import { MethodRegistry } from './registry.ts';
-import { WIRE_PARAMS, WIRE_STREAM_PARAMS, type ParamsParser } from './wire-params.ts';
+import { WIRE_PARAMS, WIRE_STREAM_PARAMS, type CompleteParamsParsers, type ParamsParser } from './wire-params.ts';
 
 const project: ProjectOption = {
   id: 'fo',
@@ -59,6 +59,23 @@ export function assertSidecarWireContract(registry: MethodRegistry, client: FoCl
   const parsedText: string = WIRE_STREAM_PARAMS['chat.send']({ chatId: 'main', text: '' }).text;
   // @ts-expect-error — a parser cannot return a different method's params.
   const wrongParser: ParamsParser<{ path: string }> = WIRE_PARAMS['chat.current'];
-  void [parsedPath, parsedText, wrongParser];
+  // Simulate adding an optional protocol field without changing its parser.
+  type ExtendedCalls = Omit<WireCalls, 'chat.exists'> & {
+    'chat.exists': { params: WireCalls['chat.exists']['params'] & { clientId?: string } };
+  };
+  const stillAssignable: ParamsParser<ExtendedCalls['chat.exists']['params']> = WIRE_PARAMS['chat.exists'];
+  // @ts-expect-error — assignability alone misses the newly declared optional field.
+  const missingNewField: CompleteParamsParsers<ExtendedCalls, typeof WIRE_PARAMS> = WIRE_PARAMS;
+
+  const omittedCallField = { ...WIRE_PARAMS, 'chat.new': () => ({ chatId: 'main' }) };
+  // @ts-expect-error — an existing optional clientId must not disappear from a call parser.
+  const missingCallField: CompleteParamsParsers<WireCalls, typeof omittedCallField> = omittedCallField;
+  const omittedStreamField = { ...WIRE_STREAM_PARAMS, 'chat.observe': () => ({ chatId: 'main' }) };
+  // @ts-expect-error — stream parsers must cover optional fields too.
+  const missingStreamField: CompleteParamsParsers<WireStreams, typeof omittedStreamField> = omittedStreamField;
+  const extraField = { ...WIRE_PARAMS, 'chat.exists': () => ({ chatId: 'main', path: '/session', retired: true }) };
+  // @ts-expect-error — inferred output keys must not include undeclared fields either.
+  const undeclaredField: CompleteParamsParsers<WireCalls, typeof extraField> = extraField;
+  void [parsedPath, parsedText, wrongParser, stillAssignable, missingNewField, missingCallField, missingStreamField, undeclaredField];
   void resolved;
 }
