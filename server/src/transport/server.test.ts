@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WS_PATH, type ServerMessage } from '../../../src/shared/transport/protocol.ts';
 import { WireCallError } from '../../../src/shared/transport/errors.ts';
 import { DEFAULT_WS_ALLOWED_ORIGINS } from '../config.ts';
-import { untypedRegistryForTest } from '../test/untyped-registry.ts';
+import { registerUntypedStreamForTest, untypedRegistryForTest } from '../test/untyped-registry.ts';
 import { MethodRegistry } from './registry.ts';
 import { attachTransport } from './server.ts';
 
@@ -119,7 +119,7 @@ describe('WebSocket server transport', () => {
   it('aborts a cancelled stream and emits its terminal event', async () => {
     const started = deferred();
     const aborted = deferred();
-    const registry = new MethodRegistry().stream('stream.wait', async function* (_params, ctx) {
+    const registry = untypedRegistryForTest().stream('stream.wait', async function* (_params, ctx) {
       started.resolve();
       await new Promise<void>((resolve) => {
         ctx.signal.addEventListener(
@@ -206,7 +206,7 @@ describe('WebSocket server transport', () => {
     const aborted = deferred();
     const handler = vi.fn(() => null);
     const registry = untypedRegistryForTest().call('health', handler);
-    registry.stream('stream.wait', async function* (_params, ctx) {
+    registerUntypedStreamForTest(registry, 'stream.wait', async function* (_params, ctx) {
       ctx.signal.addEventListener('abort', () => aborted.resolve(), { once: true });
       started.resolve();
       await aborted.promise;
@@ -278,7 +278,7 @@ describe('WebSocket server transport', () => {
   });
 
   it('turns streaming handler failures into stream-end errors', async () => {
-    const registry = new MethodRegistry().stream('stream.fail', async function* () {
+    const registry = untypedRegistryForTest().stream('stream.fail', async function* () {
       await Promise.reject(new Error('stream exploded'));
       yield null;
     });

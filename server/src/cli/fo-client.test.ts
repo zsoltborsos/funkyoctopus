@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { WS_PATH } from '../../../src/shared/transport/protocol.ts';
 import { WireCallError } from '../../../src/shared/transport/errors.ts';
 import { DEFAULT_WS_ALLOWED_ORIGINS } from '../config.ts';
-import { untypedRegistryForTest } from '../test/untyped-registry.ts';
+import { registerUntypedStreamForTest, untypedRegistryForTest } from '../test/untyped-registry.ts';
 import { MethodRegistry } from '../transport/registry.ts';
 import { attachTransport } from '../transport/server.ts';
 import { CallTimeoutError, FoClient } from './fo-client.ts';
@@ -76,7 +76,7 @@ describe('FoClient', () => {
       yield 3;
     }
     const registry = new MethodRegistry();
-    registry.stream('nums', () => streamFactory());
+    registerUntypedStreamForTest(registry, 'nums', () => streamFactory());
     const url = await startTransport(registry);
     const client = track(await FoClient.connect(url));
     const chunks: unknown[] = [];
@@ -90,7 +90,7 @@ describe('FoClient', () => {
       await Promise.reject(new WireCallError('turned bad', 'folder_not_found'));
     }
     const registry = new MethodRegistry();
-    registry.stream('bad', () => streamFactory());
+    registerUntypedStreamForTest(registry, 'bad', () => streamFactory());
     const url = await startTransport(registry);
     const client = track(await FoClient.connect(url));
     const chunks: unknown[] = [];
@@ -111,7 +111,7 @@ describe('FoClient', () => {
       yield 'after';
     }
     const registry = new MethodRegistry();
-    registry.stream('slow', streamFactory);
+    registerUntypedStreamForTest(registry, 'slow', streamFactory);
     const url = await startTransport(registry);
     const client = track(await FoClient.connect(url));
     const controller = new AbortController();
@@ -144,7 +144,7 @@ describe('FoClient', () => {
 
   it('rejects a stream started after the socket was closed', async () => {
     const registry = new MethodRegistry();
-    registry.stream('never', async function* stream() {
+    registerUntypedStreamForTest(registry, 'never', async function* stream() {
       yield undefined;
       await new Promise<void>(() => undefined);
     });
