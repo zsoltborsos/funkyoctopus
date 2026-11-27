@@ -14,8 +14,8 @@
 
 import { spawn } from 'node:child_process';
 import type { SpawnOptions } from 'node:child_process';
-import { messageOf } from '../util/errors.ts';
-import { TailBuffer } from './upkeep.ts';
+import { messageOf } from './errors.ts';
+import { TailBuffer } from './tail-buffer.ts';
 
 /** Default per-stream retained output ceiling. */
 export const DEFAULT_MAX_OUTPUT_BYTES = 64 * 1024;

@@ -14,7 +14,7 @@ import {
   type PreflightRefusal,
   type PreflightResult,
 } from './preflight.ts';
-import type { CommandChild } from '../../server/src/upkeep/run-command.ts';
+import type { CommandChild } from '../../server/src/util/run-command.ts';
 import { sentinelPath } from './sentinel.ts';
 import { sha256Hex, stateDirFor } from '../../server/src/upkeep/state-path.ts';
 import { CoordinationFakeFs } from './test/fake-fs.ts';

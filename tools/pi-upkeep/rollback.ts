@@ -26,7 +26,7 @@ import { validateBaseline } from './baseline.ts';
 import type { ManifestSnapshot } from './journal.ts';
 import { GIT_READ_TIMEOUT_MS, MAX_DIAGNOSTIC_CHARS, NPM_LS_TIMEOUT_MS } from './preflight.ts';
 import type { PromoteFsOps } from './promote.ts';
-import { runCommand, type CommandOutcome, type RunCommandDeps } from '../../server/src/upkeep/run-command.ts';
+import { runCommand, type CommandOutcome, type RunCommandDeps } from '../../server/src/util/run-command.ts';
 import { messageOf } from './errors.ts';
 
 export { messageOf };

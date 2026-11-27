@@ -43,7 +43,7 @@ import {
   type PromoteOptions,
 } from './promote.ts';
 import type { PromotionContext } from './preflight.ts';
-import type { CommandChild } from '../../server/src/upkeep/run-command.ts';
+import type { CommandChild } from '../../server/src/util/run-command.ts';
 import { sentinelPath } from './sentinel.ts';
 import { sha256Hex } from '../../server/src/upkeep/state-path.ts';
 import { PromoteFakeFs } from './test/fake-fs.ts';

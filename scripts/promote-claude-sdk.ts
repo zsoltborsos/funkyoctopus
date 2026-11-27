@@ -4,7 +4,7 @@ import { readFile, realpath } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CLAUDE_SDK_PACKAGE, productionClaudeSdkDriftDeps, readClaudeCliVersion, sdkVersionForCli } from '../server/src/upkeep/claude-sdk-drift.ts';
-import { nodeSpawn, runCommand, type CommandOutcome, type RunCommandOptions } from '../server/src/upkeep/run-command.ts';
+import { nodeSpawn, runCommand, type CommandOutcome, type RunCommandOptions } from '../server/src/util/run-command.ts';
 import { probeSidecar, sidecarAddressFromEnv } from '../server/src/upkeep/sidecar-probe.ts';
 import { exactStableString } from '../server/src/upkeep/versions.ts';
 

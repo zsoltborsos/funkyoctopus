@@ -7,7 +7,7 @@
  * reader itself is tested hermetically with a fake spawn.
  */
 
-import { nodeSpawn, runCommand, type RunCommandDeps } from './run-command.ts';
+import { nodeSpawn, runCommand, type RunCommandDeps } from '../util/run-command.ts';
 
 /** The embedded SDK package this repository pins in package.json. */
 export const EMBEDDED_SDK_PACKAGE = '@earendil-works/pi-coding-agent';

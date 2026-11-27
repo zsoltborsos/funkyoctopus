@@ -22,7 +22,7 @@ import { embeddedStatePath } from '../../server/src/upkeep/embedded-state.ts';
 import { journalPath, readJournal, readTransaction } from './journal.ts';
 import { ROLLBACK_FS_TIMEOUT_MS } from './rollback.ts';
 import { runRecovery, type RecoveryOptions } from './recover.ts';
-import type { CommandChild } from '../../server/src/upkeep/run-command.ts';
+import type { CommandChild } from '../../server/src/util/run-command.ts';
 import { sentinelPath } from './sentinel.ts';
 import { sha256Hex } from '../../server/src/upkeep/state-path.ts';
 import type { PromoteFsOps } from './promote.ts';

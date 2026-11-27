@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { CommandChild } from './run-command.ts';
+import type { CommandChild } from '../util/run-command.ts';
 import {
   EMBEDDED_SDK_PACKAGE,
   STABLE_LATEST_READ_TIMEOUT_MS,

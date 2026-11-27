@@ -47,7 +47,7 @@ import { validateBaseline, type BaselineIssue } from './baseline.ts';
 import { EMBEDDED_SDK_PACKAGE, productionReadStableLatest } from '../../server/src/upkeep/detect.ts';
 import { loadEmbeddedState, type EmbeddedStateLoad } from '../../server/src/upkeep/embedded-state.ts';
 import { readTransaction, type ManifestSnapshot, type TransactionState } from './journal.ts';
-import { nodeSpawn, runCommand, type CommandOutcome, type CommandRunFacts, type RunCommandDeps } from '../../server/src/upkeep/run-command.ts';
+import { nodeSpawn, runCommand, type CommandOutcome, type CommandRunFacts, type RunCommandDeps } from '../../server/src/util/run-command.ts';
 import { defaultStateRoot, repositoryStateDir, sha256Hex, type CoordinationFsOps } from '../../server/src/upkeep/state-path.ts';
 import { evaluateLatest } from '../../server/src/upkeep/stable-latest.ts';
 import { messageOf } from './errors.ts';

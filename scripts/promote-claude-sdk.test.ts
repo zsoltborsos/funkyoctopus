@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { describe, expect, it, vi } from 'vitest';
 import { CLAUDE_SDK_PACKAGE as SDK } from '../server/src/upkeep/claude-sdk-drift.ts';
-import type { CommandOutcome } from '../server/src/upkeep/run-command.ts';
+import type { CommandOutcome } from '../server/src/util/run-command.ts';
 import { EXIT_FAILED, EXIT_OK, EXIT_USAGE, parseArgs, productionDeps, promoteClaudeSdk, readNpmSdkVersion, selectCandidate, type PromoteDeps } from './promote-claude-sdk.ts';
 
 const ROOT = '/repo';

@@ -2,7 +2,7 @@ import { constants } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
 import { delimiter, join, resolve } from 'node:path';
 import { WireCallError } from '../../../src/shared/transport/errors.ts';
-import { nodeSpawn, runCommand, type SpawnFn } from '../upkeep/run-command.ts';
+import { nodeSpawn, runCommand, type SpawnFn } from '../util/run-command.ts';
 
 /** Retained stdout ceiling; `claude agents --json` is a few hundred bytes per session. */
 const MAX_OUTPUT_BYTES = 1024 * 1024;

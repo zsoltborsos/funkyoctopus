@@ -35,7 +35,7 @@ import { probeProcess } from './lock.ts';
 import { GIT_READ_TIMEOUT_MS, productionPreflight } from './preflight.ts';
 import { productionPromote } from './promote.ts';
 import { productionRecover } from './recover.ts';
-import { nodeSpawn, runCommand } from '../../server/src/upkeep/run-command.ts';
+import { nodeSpawn, runCommand } from '../../server/src/util/run-command.ts';
 import { probeSidecar, sidecarAddressFromEnv } from '../../server/src/upkeep/sidecar-probe.ts';
 import { defaultStateRoot, type CoordinationFsOps } from '../../server/src/upkeep/state-path.ts';
 

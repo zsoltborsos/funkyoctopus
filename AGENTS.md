@@ -91,7 +91,8 @@ and keep it fast — its duration is a tracked number in `CURRENT_STATE.md`.
 
 `verify:tools` is **not** run by the hook. Run it yourself whenever a change
 touches `tools/` or anything it imports from the sidecar side —
-`server/src/upkeep/{state-path,embedded-state,detect,run-command,stable-latest,versions,upkeep}.ts`,
+`server/src/upkeep/{state-path,embedded-state,detect,stable-latest,versions,upkeep}.ts`,
+`server/src/util/run-command.ts`, `server/src/util/tail-buffer.ts`,
 `server/src/security/vault.ts`, `server/src/pi/{pi-chat,model-catalog}.ts`,
 `src/shared/transport/protocol.ts` — and before committing such a change.
 

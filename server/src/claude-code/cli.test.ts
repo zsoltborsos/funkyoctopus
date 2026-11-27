@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SpawnFn } from '../upkeep/run-command.ts';
+import type { SpawnFn } from '../util/run-command.ts';
 import { resolveClaudeBin, runClaudeJson } from './cli.ts';
 
 describe('resolveClaudeBin', () => {

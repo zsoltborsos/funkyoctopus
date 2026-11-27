@@ -72,7 +72,7 @@ import {
   recordCommandTail,
   type PromoteFsOps,
 } from './promote.ts';
-import { nodeSpawn, runCommand, type CommandOutcome, type RunCommandDeps } from '../../server/src/upkeep/run-command.ts';
+import { nodeSpawn, runCommand, type CommandOutcome, type RunCommandDeps } from '../../server/src/util/run-command.ts';
 import {
   CANDIDATE_BUILD_TIMEOUT_MS,
   EXPECTED_COMMIT_PATHS,

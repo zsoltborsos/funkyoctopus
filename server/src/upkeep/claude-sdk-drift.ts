@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import type { ClaudeSdkUpkeepInfo } from '../../../src/shared/transport/protocol.ts';
 import { resolveClaudeBin } from '../claude-code/cli.ts';
 import { claudeChildEnv } from '../claude-code/env.ts';
-import { nodeSpawn, runCommand, type CommandOutcome, type RunCommandOptions } from './run-command.ts';
+import { nodeSpawn, runCommand, type CommandOutcome, type RunCommandOptions } from '../util/run-command.ts';
 import { exactStableString, parseExactStableVersion } from './versions.ts';
 
 export const CLAUDE_SDK_PACKAGE = '@anthropic-ai/claude-agent-sdk';

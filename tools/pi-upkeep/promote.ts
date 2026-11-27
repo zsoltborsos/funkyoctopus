@@ -94,7 +94,7 @@ import {
 // The shared ceilings are defined once in the rollback helpers and re-exported
 // here so callers keep importing the transaction ceilings from promote.ts.
 export { CANDIDATE_BUILD_TIMEOUT_MS, FALLBACK_CI_TIMEOUT_MS, ROLLBACK_FS_TIMEOUT_MS };
-import { nodeSpawn, runCommand, type CommandOutcome, type RunCommandDeps } from '../../server/src/upkeep/run-command.ts';
+import { nodeSpawn, runCommand, type CommandOutcome, type RunCommandDeps } from '../../server/src/util/run-command.ts';
 import { ensureStateDir, sha256Hex, type CoordinationFsOps } from '../../server/src/upkeep/state-path.ts';
 import { recordOf } from './records.ts';
 

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { claudeSdkDriftOf, detectClaudeSdkDrift, parseClaudeCliVersion, productionClaudeSdkDriftDeps, sdkVersionForCli, type ClaudeSdkDriftDeps } from './claude-sdk-drift.ts';
-import type { CommandOutcome } from './run-command.ts';
+import type { CommandOutcome } from '../util/run-command.ts';
 
 function harness() {
   const result: CommandOutcome = { kind: 'exit', code: 0, signal: null,
