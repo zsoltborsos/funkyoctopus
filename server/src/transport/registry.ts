@@ -1,12 +1,13 @@
 import type { WireCalls, WireStreams } from '../../../src/shared/transport/protocol.ts';
+import { WIRE_PARAMS, WIRE_STREAM_PARAMS } from './wire-params.ts';
 
 /**
  * The method table the transport dispatches against. Seams register handlers
  * here at boot; the transport never knows what a method does, only how to route
  * to it. Two shapes: `call` resolves one value, `stream` yields many.
  *
- * Params arrive as `unknown` — the wire can't be trusted — so each handler
- * validates and narrows its own input at the boundary.
+ * Dispatch params remain `unknown` — the wire can't be trusted — but the
+ * parser table validates them before each registered handler runs.
  */
 
 export interface CallContext {
@@ -41,22 +42,13 @@ export class MethodRegistry {
   private readonly methods = new Map<string, MethodEntry>();
 
   call<M extends keyof WireCalls>(name: M, handler: WireCallHandler<M>): this {
-    this.assertFree(name);
-    // The table is deliberately erased at this one boundary: incoming params
-    // remain untrusted, and seam handlers still perform runtime validation.
-    this.methods.set(name, { kind: 'call', handler: handler as unknown as CallHandler });
-    return this;
+    const parser = WIRE_PARAMS[name];
+    return this.addEntry(name, { kind: 'call', handler: (raw, ctx) => handler(parser(raw), ctx) });
   }
 
   stream<M extends keyof WireStreams>(name: M, handler: WireStreamHandler<M>): this {
-    this.assertFree(name);
-    // The table is deliberately erased at this one boundary: incoming params
-    // remain untrusted, and seam handlers still perform runtime validation.
-    this.methods.set(name, {
-      kind: 'stream',
-      handler: handler as unknown as StreamHandler,
-    });
-    return this;
+    const parser = WIRE_STREAM_PARAMS[name];
+    return this.addEntry(name, { kind: 'stream', handler: (raw, ctx) => handler(parser(raw), ctx) });
   }
 
   get(name: string): MethodEntry | undefined {
@@ -67,9 +59,19 @@ export class MethodRegistry {
     return [...this.methods.keys()];
   }
 
-  private assertFree(name: string): void {
+  assertComplete(): void {
+    const missing = [
+      ...Object.keys(WIRE_PARAMS).filter((name) => this.methods.get(name)?.kind !== 'call'),
+      ...Object.keys(WIRE_STREAM_PARAMS).filter((name) => this.methods.get(name)?.kind !== 'stream'),
+    ];
+    if (missing.length > 0) throw new Error(`Unregistered transport methods: ${missing.join(', ')}`);
+  }
+
+  protected addEntry(name: string, entry: MethodEntry): this {
     if (this.methods.has(name)) {
       throw new Error(`Transport method already registered: ${name}`);
     }
+    this.methods.set(name, entry);
+    return this;
   }
 }

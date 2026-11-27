@@ -1525,7 +1525,8 @@ type NoParams = Record<string, never> | undefined;
 
 /**
  * Compile-time contract for every request/response method on the sidecar wire.
- * Runtime frames remain untrusted and are still validated by each seam.
+ * Runtime params remain untrusted and are validated by the sidecar's parser
+ * tables before handlers run.
  */
 export interface WireCalls {
   'system.health': { params: NoParams; result: HealthResult };

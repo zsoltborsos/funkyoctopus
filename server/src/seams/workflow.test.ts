@@ -128,7 +128,7 @@ describe('Scout seams', () => {
     spies.requestScouts.mockClear();
     spies.cancelScouts.mockClear();
     for (const lens of [null, '', ' docs ', 'unknown', 1, true, [], {}]) {
-      expect(() => handler(registry, `helmraiser.${method}`)({ projects: ['/a'], lens })).toThrow('lens must be one of: state, docs, tests, guardrails');
+      expect(() => handler(registry, `helmraiser.${method}`)({ projects: ['/a'], lens })).toThrow(`helmraiser.${method}: lens must be one of state, docs, tests, guardrails`);
     }
     expect(spies.requestScouts).not.toHaveBeenCalled();
     expect(spies.cancelScouts).not.toHaveBeenCalled();
@@ -192,7 +192,11 @@ describe('workflow seam', () => {
     { since: ' 7d' }, { since: '7D' }, { since: '' }, { since: 7 }, { since: ['7d'] }, { since: '7d; rm -rf' }])(
     'rejects helmraiser.report params %j before it reaches the CLI', (params) => {
       const { registry, spies } = setup();
-      expect(() => handler(registry, 'helmraiser.report')(params)).toThrow('helmraiser.report requires since: 24h, 7d or 30d');
+      expect(() => handler(registry, 'helmraiser.report')(params)).toThrow(
+        params !== undefined && (params === null || typeof params !== 'object' || Array.isArray(params))
+          ? 'helmraiser.report: params must be an object'
+          : 'helmraiser.report: since must be one of 24h, 7d, 30d',
+      );
       expect(spies.report).not.toHaveBeenCalled();
     });
 
@@ -224,13 +228,17 @@ describe('workflow seam', () => {
     { since: ' all' }, { since: 'ALL' }, { since: '' }, { since: 7 }, { since: ['all'] }, { since: '7d; rm -rf' }])(
     'rejects helmraiser.stats params %j before it reaches the CLI', (params) => {
       const { registry, spies } = setup();
-      expect(() => handler(registry, 'helmraiser.stats')(params)).toThrow('helmraiser.stats requires since: 24h, 7d, 30d, 90d or all');
+      expect(() => handler(registry, 'helmraiser.stats')(params)).toThrow(
+        params !== undefined && (params === null || typeof params !== 'object' || Array.isArray(params))
+          ? 'helmraiser.stats: params must be an object'
+          : 'helmraiser.stats: since must be one of 24h, 7d, 30d, 90d, all',
+      );
       expect(spies.stats).not.toHaveBeenCalled();
     });
 
   it.each([null, '', '   ', 7, ['/a'], {}, true])('rejects a helmraiser.stats project of %j before it reaches the CLI', (project) => {
     const { registry, spies } = setup();
-    expect(() => handler(registry, 'helmraiser.stats')({ since: 'all', project })).toThrow('helmraiser.stats requires a non-empty string project when supplied');
+    expect(() => handler(registry, 'helmraiser.stats')({ since: 'all', project })).toThrow('helmraiser.stats: project must be a non-empty string');
     expect(spies.stats).not.toHaveBeenCalled();
   });
 
@@ -249,9 +257,9 @@ describe('workflow seam', () => {
     const { registry, spies } = setup();
     await expect(handler(registry, 'helmraiser.drafts')(undefined)).resolves.toEqual([{ id: 'scouted-1' }]);
     await expect(handler(registry, 'helmraiser.drafts')({})).resolves.toEqual([{ id: 'scouted-1' }]);
-    expect(() => handler(registry, 'helmraiser.drafts')({ unexpected: true })).toThrow('takes no parameters');
-    expect(() => handler(registry, 'helmraiser.drafts')([])).toThrow('takes no parameters');
-    expect(spies.drafts).toHaveBeenCalledTimes(2);
+    await expect(handler(registry, 'helmraiser.drafts')({ unexpected: true })).resolves.toEqual([{ id: 'scouted-1' }]);
+    expect(() => handler(registry, 'helmraiser.drafts')([])).toThrow('helmraiser.drafts: params must be an object');
+    expect(spies.drafts).toHaveBeenCalledTimes(3);
   });
 
   it('validates and routes draft drops by ledger task id', async () => {
@@ -260,7 +268,9 @@ describe('workflow seam', () => {
       .resolves.toEqual({ status: 'dropped' });
     expect(spies.dropDraft).toHaveBeenCalledWith('repo:draft', 'no longer relevant');
     for (const params of [undefined, { taskId: '', reason: 'why' }, { taskId: 'x', reason: 3 }, { taskId: 'x', reason: '   ' }]) {
-      expect(() => handler(registry, 'helmraiser.dropDraft')(params)).toThrow('task id and reason');
+      expect(() => handler(registry, 'helmraiser.dropDraft')(params)).toThrow(
+        `helmraiser.dropDraft: ${params?.taskId ? 'reason' : 'taskId'} must be a non-empty string`,
+      );
     }
     expect(spies.dropDraft).toHaveBeenCalledOnce();
   });
@@ -283,7 +293,7 @@ describe('workflow seam', () => {
   it.each([['bogus'], [''], ['WRONG'], [3], [null], [['wrong']]])('refuses the drop class %j and never calls the CLI', (dropClass) => {
     const { registry, spies } = setup();
     expect(() => handler(registry, 'helmraiser.dropDraft')({ taskId: 'repo:draft', reason: 'why', class: dropClass }))
-      .toThrow('helmraiser.dropDraft class must be one of: wrong, unwanted, duplicate, unusable');
+      .toThrow('helmraiser.dropDraft: class must be one of wrong, unwanted, duplicate, unusable');
     expect(spies.dropDraft).not.toHaveBeenCalled();
   });
 
@@ -293,7 +303,7 @@ describe('workflow seam', () => {
       .resolves.toEqual({ task_id: 'repo:x', status: 'draft' });
     expect(spies.queueRemove).toHaveBeenCalledExactlyOnceWith('-home-example-projects-demo-api:board-sync');
     for (const params of [undefined, {}, { taskId: '' }, { taskId: '   ' }, { taskId: 3 }]) {
-      expect(() => handler(registry, 'helmraiser.queueRemove')(params)).toThrow('helmraiser.queueRemove requires a task id');
+      expect(() => handler(registry, 'helmraiser.queueRemove')(params)).toThrow('helmraiser.queueRemove: taskId must be a non-empty string');
     }
     expect(spies.queueRemove).toHaveBeenCalledOnce();
   });
@@ -318,13 +328,13 @@ describe('workflow seam', () => {
     { runId: '142d660e\n--follow' }, { runId: 'not-hex' }, { runId: `${'a'.repeat(36)}b` },
   ])('rejects run log params %j without running helmraiser', (params) => {
     const { registry, spies } = setup();
-    expect(() => handler(registry, 'helmraiser.log')(params)).toThrow('helmraiser.log requires a run id');
+    expect(() => handler(registry, 'helmraiser.log')(params)).toThrow('helmraiser.log: runId must be a run id prefix');
     expect(spies.log).not.toHaveBeenCalled();
   });
 
   it.each([-1, 1.5, '5', null, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 60])('rejects the run log cursor %j', (sinceId) => {
     const { registry, spies } = setup();
-    expect(() => handler(registry, 'helmraiser.log')({ runId: '142d660e', sinceId })).toThrow('helmraiser.log requires sinceId to be a non-negative integer');
+    expect(() => handler(registry, 'helmraiser.log')({ runId: '142d660e', sinceId })).toThrow('helmraiser.log: sinceId must be a non-negative integer');
     expect(spies.log).not.toHaveBeenCalled();
   });
 
@@ -351,13 +361,13 @@ describe('workflow seam', () => {
       { runId: '142d660e\n--implement' }, { runId: 'not-hex' }, { runId: `${'a'.repeat(36)}b` },
     ])('rejects retry params %j without running helmraiser', (params) => {
       const { registry, spies } = setup();
-      expect(() => handler(registry, 'helmraiser.retry')(params)).toThrow('helmraiser.retry requires a run id');
+      expect(() => handler(registry, 'helmraiser.retry')(params)).toThrow('helmraiser.retry: runId must be a run id prefix');
       expect(spies.retry).not.toHaveBeenCalled();
     });
 
     it.each(['true', 1, 0, null, {}, []])('rejects implement %j, which is not a boolean', (implement) => {
       const { registry, spies } = setup();
-      expect(() => handler(registry, 'helmraiser.retry')({ runId: RUN, implement })).toThrow('helmraiser.retry requires implement to be a boolean');
+      expect(() => handler(registry, 'helmraiser.retry')({ runId: RUN, implement })).toThrow('helmraiser.retry: implement must be a boolean');
       expect(spies.retry).not.toHaveBeenCalled();
     });
 
@@ -421,7 +431,7 @@ describe('workflow seam', () => {
       { runId: '865c36b8 --rebase', note: 'fix' }, { runId: '865c36b8\n--rebase', note: 'fix' }, { runId: 'not-hex', note: 'fix' }, { runId: `${'a'.repeat(36)}b`, note: 'fix' },
     ])('rejects rework params %j without running helmraiser', (params) => {
       const { registry, spies } = setup();
-      expect(() => handler(registry, 'helmraiser.rework')(params)).toThrow('helmraiser.rework requires a run id');
+      expect(() => handler(registry, 'helmraiser.rework')(params)).toThrow('helmraiser.rework: runId must be a run id prefix');
       expect(spies.rework).not.toHaveBeenCalled();
     });
 
@@ -432,19 +442,19 @@ describe('workflow seam', () => {
       [{ runId: RUN, note: '   ', rebase: false }],
     ])('rejects %j: with no rebase there must be a note', (params) => {
       const { registry, spies } = setup();
-      expect(() => handler(registry, 'helmraiser.rework')(params)).toThrow('helmraiser.rework requires a note, or a rebase');
+      expect(() => handler(registry, 'helmraiser.rework')(params)).toThrow('helmraiser.rework: note must be non-empty unless rebase is true');
       expect(spies.rework).not.toHaveBeenCalled();
     });
 
     it.each([3, true, null, {}, ['fix'], []])('rejects note %j, which is not a string', (note) => {
       const { registry, spies } = setup();
-      expect(() => handler(registry, 'helmraiser.rework')({ runId: RUN, note })).toThrow('helmraiser.rework requires note to be a string');
+      expect(() => handler(registry, 'helmraiser.rework')({ runId: RUN, note })).toThrow('helmraiser.rework: note must be a string');
       expect(spies.rework).not.toHaveBeenCalled();
     });
 
     it.each(['true', 1, 0, null, {}, []])('rejects rebase %j, which is not a boolean', (rebase) => {
       const { registry, spies } = setup();
-      expect(() => handler(registry, 'helmraiser.rework')({ runId: RUN, note: 'fix', rebase })).toThrow('helmraiser.rework requires rebase to be a boolean');
+      expect(() => handler(registry, 'helmraiser.rework')({ runId: RUN, note: 'fix', rebase })).toThrow('helmraiser.rework: rebase must be a boolean');
       expect(spies.rework).not.toHaveBeenCalled();
     });
 
@@ -452,7 +462,7 @@ describe('workflow seam', () => {
       const { registry, spies } = setup();
       await handler(registry, 'helmraiser.rework')({ runId: RUN, note: 'n'.repeat(20_000) });
       expect(spies.rework).toHaveBeenCalledOnce();
-      expect(() => handler(registry, 'helmraiser.rework')({ runId: RUN, note: 'n'.repeat(20_001) })).toThrow('helmraiser.rework note is longer than 20,000 characters');
+      expect(() => handler(registry, 'helmraiser.rework')({ runId: RUN, note: 'n'.repeat(20_001) })).toThrow('helmraiser.rework: note is longer than 20,000 characters');
       expect(spies.rework).toHaveBeenCalledOnce();
     });
 
@@ -505,33 +515,33 @@ describe('workflow seam', () => {
 
   it('routes exact-run abort to the factory', async () => {
     const { registry, spies } = setup();
-    const target = { projectPath: '/workspace/project', runId: 'run-1' };
+    const target = { projectPath: '/workspace/project', runId: 'a1' };
     await handler(registry, 'helmraiser.abort')(target);
     expect(spies.abort).toHaveBeenCalledWith(target);
   });
 
   it('rejects malformed abort before the factory', () => {
     const { registry, spies } = setup();
-    expect(() => handler(registry, 'helmraiser.abort')({ projectPath: '/workspace/project' })).toThrow('requires');
+    expect(() => handler(registry, 'helmraiser.abort')({ projectPath: '/workspace/project' })).toThrow('helmraiser.abort: runId must be a run id prefix');
     expect(spies.abort).not.toHaveBeenCalled();
   });
 
   it('routes approve with its runId and optional nonblank note to the CLI', async () => {
     const { registry, spies } = setup();
-    await expect(handler(registry, 'helmraiser.approve')({ runId: 'run-1' })).resolves.toEqual({ approved: true });
-    await handler(registry, 'helmraiser.approve')({ runId: 'run-2', note: 'ship this plan' });
-    await handler(registry, 'helmraiser.approve')({ runId: 'run-3', note: '   ' });
-    expect(spies.approve).toHaveBeenNthCalledWith(1, 'run-1', undefined);
-    expect(spies.approve).toHaveBeenNthCalledWith(2, 'run-2', 'ship this plan');
-    expect(spies.approve).toHaveBeenNthCalledWith(3, 'run-3', undefined);
+    await expect(handler(registry, 'helmraiser.approve')({ runId: ' a1 ' })).resolves.toEqual({ approved: true });
+    await handler(registry, 'helmraiser.approve')({ runId: ' a2 ', note: 'ship this plan' });
+    await handler(registry, 'helmraiser.approve')({ runId: ' a3 ', note: '   ' });
+    expect(spies.approve).toHaveBeenNthCalledWith(1, 'a1', undefined);
+    expect(spies.approve).toHaveBeenNthCalledWith(2, 'a2', 'ship this plan');
+    expect(spies.approve).toHaveBeenNthCalledWith(3, 'a3', undefined);
   });
 
   it('routes reject with its runId and optional note to the CLI', async () => {
     const { registry, spies } = setup();
-    await expect(handler(registry, 'helmraiser.reject')({ runId: 'run-1', note: 'not ready' })).resolves.toEqual({ rejected: true });
-    expect(spies.reject).toHaveBeenCalledWith('run-1', 'not ready');
-    await handler(registry, 'helmraiser.reject')({ runId: 'run-2' });
-    expect(spies.reject).toHaveBeenCalledWith('run-2', undefined);
+    await expect(handler(registry, 'helmraiser.reject')({ runId: ' a1 ', note: 'not ready' })).resolves.toEqual({ rejected: true });
+    expect(spies.reject).toHaveBeenCalledWith('a1', 'not ready');
+    await handler(registry, 'helmraiser.reject')({ runId: ' a2 ' });
+    expect(spies.reject).toHaveBeenCalledWith('a2', undefined);
   });
 
   it('rejects approve/reject before the CLI when runId is missing or blank', () => {
@@ -545,7 +555,7 @@ describe('workflow seam', () => {
 
   it.each(['helmraiser.approve', 'helmraiser.reject'])('rejects a non-string note for %s before the CLI', (method) => {
     const { registry, spies } = setup();
-    expect(() => handler(registry, method)({ runId: 'run-1', note: 3 })).toThrow('string note');
+    expect(() => handler(registry, method)({ runId: 'a1', note: 3 })).toThrow(`${method}: note must be a string`);
     expect(spies.approve).not.toHaveBeenCalled();
     expect(spies.reject).not.toHaveBeenCalled();
   });
@@ -607,7 +617,7 @@ describe('helmraiser.draft', () => {
   ])('rejects %s before the CLI', async (_name, params) => {
     const { run } = fakeRegistry([{ name: 'alpha', path: '/p' }]);
     const { registry, spies } = setup(run);
-    await expect(handler(registry, 'helmraiser.draft')(params)).rejects.toThrow();
+    await expect(Promise.resolve().then(() => handler(registry, 'helmraiser.draft')(params))).rejects.toThrow();
     expect(spies.draft).not.toHaveBeenCalled();
   });
 
@@ -706,7 +716,7 @@ describe('helmraiser.propose / helmraiser.queue path guard', () => {
     await openBase();
     const path = await taskFile();
     const { registry, spies } = seamWith(project());
-    await expect(handler(registry, 'helmraiser.queue')({ path, origin })).rejects.toThrow('origin');
+    await expect(Promise.resolve().then(() => handler(registry, 'helmraiser.queue')({ path, origin }))).rejects.toThrow('origin');
     expect(spies.queue).not.toHaveBeenCalled();
   });
 
@@ -812,11 +822,11 @@ describe('helmraiser.propose / helmraiser.queue path guard', () => {
     expect(spies.queue).not.toHaveBeenCalled();
   });
 
-  it('rejects missing, blank, and non-absolute paths with bad_task_path before any CLI work', async () => {
+  it('rejects missing and blank paths with bad_params, and non-absolute paths with bad_task_path before any CLI work', async () => {
     const { registry, spies } = setup();
-    await expect(handler(registry, 'helmraiser.propose')(undefined)).rejects.toMatchObject({ code: 'bad_task_path' });
-    await expect(handler(registry, 'helmraiser.propose')({ path: '' })).rejects.toMatchObject({ code: 'bad_task_path' });
-    await expect(handler(registry, 'helmraiser.queue')(undefined)).rejects.toMatchObject({ code: 'bad_task_path' });
+    await expect(Promise.resolve().then(() => handler(registry, 'helmraiser.propose')(undefined))).rejects.toMatchObject({ code: 'bad_params' });
+    await expect(Promise.resolve().then(() => handler(registry, 'helmraiser.propose')({ path: '' }))).rejects.toMatchObject({ code: 'bad_params' });
+    await expect(Promise.resolve().then(() => handler(registry, 'helmraiser.queue')(undefined))).rejects.toMatchObject({ code: 'bad_params' });
     await expect(handler(registry, 'helmraiser.queue')({ path: 'relative/x.md' }))
       .rejects.toMatchObject({ code: 'bad_task_path' });
     expect(spies.propose).not.toHaveBeenCalled();

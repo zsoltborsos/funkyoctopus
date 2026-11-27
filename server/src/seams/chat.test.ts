@@ -110,7 +110,7 @@ describe('chat.exists guarded readback', () => {
   it('rejects malformed parameter shapes synchronously', () => {
     const { call, piChat } = setup(root);
     for (const params of [null, {}, { path: 4 }, { path: '' }]) {
-      expect(() => call('chat.exists', params)).toThrow('chat.exists requires { path: string }');
+      expect(() => call('chat.exists', params)).toThrow('chat.exists: path must be a non-empty string');
     }
     for (const fn of Object.values(piChat)) expect(fn).not.toHaveBeenCalled();
   });
@@ -242,7 +242,7 @@ describe('chat clientId parsing', () => {
         // The parser throws synchronously, before any handler work.
         expect(() =>
           run(caseEntry.kind, streamMethod, call, caseEntry.method, params),
-        ).toThrow(`${caseEntry.method}: clientId must be a string`);
+        ).toThrow(`${caseEntry.method}: clientId must be a non-empty string`);
         for (const fn of Object.values(piChat)) expect(fn).not.toHaveBeenCalled();
       }
     }
@@ -310,13 +310,13 @@ describe('chat.send params', () => {
 
   it('still requires text — an image-only message is rejected at the seam', () => {
     const { stream, piChat } = setup(); const send = piChat.send;
-    expect(() => stream({ images: [image()] })).toThrow('chat.send requires { text: string }');
+    expect(() => stream({ images: [image()] })).toThrow('chat.send: text must be a string');
     expect(send).not.toHaveBeenCalled();
   });
 
   it('rejects an images value that is not an array', () => {
     const { stream, piChat } = setup(); const send = piChat.send;
-    expect(() => stream({ text: 'hi', images: 'AAA' })).toThrow('chat.send images: must be an array');
+    expect(() => stream({ text: 'hi', images: 'AAA' })).toThrow('chat.send: images must be an array');
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -324,7 +324,7 @@ describe('chat.send params', () => {
     const { stream, piChat } = setup(); const send = piChat.send;
     const tooMany = Array.from({ length: CHAT_IMAGE_LIMITS.count + 1 }, () => image());
     expect(() => stream({ text: 'hi', images: tooMany })).toThrow(
-      `chat.send images: at most ${CHAT_IMAGE_LIMITS.count} images`,
+      `chat.send: images at most ${CHAT_IMAGE_LIMITS.count} images`,
     );
     expect(send).not.toHaveBeenCalled();
   });
@@ -332,7 +332,7 @@ describe('chat.send params', () => {
   it('names the offending index for a non-object entry', () => {
     const { stream } = setup();
     expect(() => stream({ text: 'hi', images: [image(), 'AAA'] })).toThrow(
-      'chat.send images[1]: must be an object',
+      'chat.send: images[1] must be an object',
     );
   });
 
@@ -340,16 +340,16 @@ describe('chat.send params', () => {
     const { stream } = setup();
     expect(() =>
       stream({ text: 'hi', images: [image(), image(), image('AAA', 'application/pdf')] }),
-    ).toThrow('chat.send images[2]: mimeType must be image/*');
+    ).toThrow('chat.send: images[2].mimeType must be image/*');
   });
 
   it('rejects empty or non-string data', () => {
     const { stream } = setup();
     expect(() => stream({ text: 'hi', images: [{ mimeType: 'image/png', data: '' }] })).toThrow(
-      'chat.send images[0]: data must be a non-empty base64 string',
+      'chat.send: images[0].data must be a non-empty base64 string',
     );
     expect(() => stream({ text: 'hi', images: [{ mimeType: 'image/png', data: 7 }] })).toThrow(
-      'chat.send images[0]: data must be a non-empty base64 string',
+      'chat.send: images[0].data must be a non-empty base64 string',
     );
   });
 
@@ -357,7 +357,7 @@ describe('chat.send params', () => {
     const { stream } = setup();
     const oversized = 'A'.repeat(CHAT_IMAGE_LIMITS.base64Length + 1);
     expect(() => stream({ text: 'hi', images: [{ mimeType: 'image/png', data: oversized }] })).toThrow(
-      `chat.send images[0]: data exceeds ${CHAT_IMAGE_LIMITS.base64Length} base64 characters`,
+      `chat.send: images[0].data exceeds ${CHAT_IMAGE_LIMITS.base64Length} base64 characters`,
     );
   });
 });
@@ -472,8 +472,8 @@ describe('projects.discover / projects.resolve', () => {
   it('projects.resolve requires the { path } params shape', async () => {
     setConfigEnv(join(scratch, 'global'), []);
     const { call } = await setupForProjectTests(fakeLb());
-    await expect(call('projects.resolve', {})).rejects.toThrow(
-      'projects.resolve requires { path: string }',
+    await expect(Promise.resolve().then(() => call('projects.resolve', {}))).rejects.toThrow(
+      'projects.resolve: path must be a non-empty string',
     );
   });
 

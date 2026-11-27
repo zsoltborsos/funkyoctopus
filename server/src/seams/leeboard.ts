@@ -3,7 +3,7 @@ import type { ChatSlots } from '../chat-registry.ts';
 import { config } from '../config.ts';
 import { expandHome } from '../projects/project-discovery.ts';
 import { defaultLbRunner, type LbCliRunner } from '../leeboard/cli.ts';
-import { isEntryId, readActiveHolds, readActiveInbox, readAsked, readBrief, readEntry, readReview } from '../leeboard/reads.ts';
+import { readActiveHolds, readActiveInbox, readAsked, readBrief, readEntry, readReview } from '../leeboard/reads.ts';
 import { knownProjects } from '../projects/registry.ts';
 import { CHAT_NOT_FOUND, WireCallError } from '../../../src/shared/transport/errors.ts';
 import type {
@@ -13,7 +13,6 @@ import type {
   LeeboardRouted,
   ProjectOption,
 } from '../../../src/shared/transport/protocol.ts';
-import { parseChatId } from './chat.ts';
 
 /**
  * The Leeboard panel's reads (T3 L3): the brief for a chat slot's folder, one
@@ -33,16 +32,14 @@ export function registerLeeboardSeam(
   // tab's agent works in. Read from the slot list so a display read does not
   // mark the slot used.
   registry.call('leeboard.brief', (params) => {
-    const chatId = parseChatId('leeboard.brief', params);
+    const { chatId } = params;
     const slot = chats.list().find((s) => s.chatId === chatId);
     if (!slot) throw new WireCallError(`no chat ${chatId}`, CHAT_NOT_FOUND);
     return readBrief(run, slot.root ?? globalRoot);
   });
 
   registry.call('leeboard.show', (params) => {
-    const id = typeof params === 'object' && params !== null ? (params as Record<string, unknown>).id : undefined;
-    if (!isEntryId(id)) throw new Error('leeboard.show requires { id } naming a Leeboard entry');
-    return readEntry(run, id);
+    return readEntry(run, params.id);
   });
 
   registry.call('leeboard.review', () => readReview(run));
@@ -62,7 +59,7 @@ export function registerLeeboardSeam(
 
   // The session is the slot's, never the browser's: what this tab's agent wrote as itself.
   registry.call('leeboard.asked', (params) => {
-    const chatId = parseChatId('leeboard.asked', params);
+    const { chatId } = params;
     const slot = chats.list().find((s) => s.chatId === chatId);
     if (!slot) throw new WireCallError(`no chat ${chatId}`, CHAT_NOT_FOUND);
     return slot.session ? readAsked(run, slot.session.id) : { asked: [] };

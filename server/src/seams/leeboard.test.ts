@@ -168,7 +168,9 @@ describe('leeboard.show', () => {
     'rejects %j without running lb',
     async (id) => {
       const { invoke, calls } = seam();
-      await expect(invoke('leeboard.show', { id })).rejects.toThrow(/leeboard\.show requires/);
+      await expect(invoke('leeboard.show', { id })).rejects.toThrow(
+        typeof id === 'string' && id.trim() ? 'leeboard.show: id must name a Leeboard entry' : 'leeboard.show: id must be a non-empty string',
+      );
       expect(calls).toEqual([]);
     },
   );

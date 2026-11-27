@@ -39,7 +39,11 @@ describe('chat.search', () => {
     (params) => {
       const { search, call } = setup();
 
-      expect(() => call(params)).toThrow('chat.search requires { query: string } (not empty)');
+      expect(() => call(params)).toThrow(
+        params !== undefined && (params === null || typeof params !== 'object' || Array.isArray(params))
+          ? 'chat.search: params must be an object'
+          : 'chat.search: query must be a non-empty string',
+      );
       expect(search).not.toHaveBeenCalled();
     },
   );

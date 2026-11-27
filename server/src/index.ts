@@ -257,6 +257,7 @@ registerModelsSeam(registry, modelLister);
 registerLeeboardSeam(registry, chats);
 registerWorkflowSeam(registry, helmraiserFactory, helmraiserCli);
 registerHelmraiserEventsSeam(registry, helmraiserWatcher);
+registry.assertComplete();
 
 const app = await createApp(registry, config.wsAllowedOrigins, config.serveUiDir);
 await app.listen({ host: config.host, port: config.port });

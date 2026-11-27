@@ -49,7 +49,9 @@ describe('claude-code seam', () => {
 
   it.each([undefined, {}, { root: 5 }, { root: '' }, 'path'])('rejects claude.sessions params %j', async (params) => {
     const { claude, call } = setup();
-    await expect(call('claude.sessions', params)).rejects.toThrow('claude.sessions requires { root: string | null }');
+    await expect(call('claude.sessions', params)).rejects.toThrow(
+      typeof params === 'string' ? 'claude.sessions: params must be an object' : 'claude.sessions: root must be a non-empty string or null',
+    );
     expect(claude.recent).not.toHaveBeenCalled();
   });
 });
