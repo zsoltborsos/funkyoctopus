@@ -43,7 +43,7 @@ class FakeChild implements CommandChild {
     return true;
   }
 
-  emitStdout(chunk: string): void {
+  emitStdout(chunk: string | Buffer): void {
     this.emitData('stdout', chunk);
   }
 
@@ -59,8 +59,8 @@ class FakeChild implements CommandChild {
     for (const listener of [...this.errorHandlers]) listener(error);
   }
 
-  private emitData(stream: 'stdout' | 'stderr', chunk: string): void {
-    const buffer = Buffer.from(chunk);
+  private emitData(stream: 'stdout' | 'stderr', chunk: string | Buffer): void {
+    const buffer = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
     for (const handler of this.dataHandlers) {
       if (handler.stream === stream) handler.cb(buffer);
     }
@@ -147,6 +147,82 @@ describe('runCommand outcomes', () => {
 });
 
 describe('runCommand timeout and abort', () => {
+  it('the stdout hook ends the run as failed and escalates to SIGKILL', async () => {
+    vi.useFakeTimers();
+    const child = new FakeChild(false);
+    const controller = new AbortController();
+    const first = Buffer.from('accepted');
+    const second = Buffer.from('rejected');
+    const hook = vi.fn((chunk: Buffer) => chunk === first ? undefined : 'output rejected');
+    let settled = false;
+    const pending = runCommand(
+      { spawn: () => child },
+      {
+        command: 'noisy', args: [], timeoutMs: 100, killGraceMs: 50,
+        signal: controller.signal, onStdout: hook, maxOutputBytes: 24,
+      },
+    ).then((outcome) => {
+      settled = true;
+      return outcome;
+    });
+    child.emitStdout(first);
+    expect(child.kills).toEqual([]);
+    child.emitStdout(second);
+    expect(hook.mock.calls[0]?.[0]).toBe(first);
+    expect(hook.mock.calls[1]?.[0]).toBe(second);
+    expect(child.kills).toEqual(['SIGTERM']);
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    controller.abort();
+    child.emitStdout('late');
+    await vi.advanceTimersByTimeAsync(50);
+    expect(child.kills).toEqual(['SIGTERM', 'SIGKILL']);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(50); // the later timeout cannot replace the output reason
+    expect(child.kills).toEqual(['SIGTERM', 'SIGKILL']);
+    expect(settled).toBe(false);
+    child.emitClose(null, 'SIGKILL');
+    expect(await pending).toEqual({
+      kind: 'terminated', reason: 'output', message: 'output rejected',
+      facts: { stdout: 'acceptedrejectedlate', stderr: '', log: 'acceptedrejectedlate', droppedBytes: 0 },
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('an infinite deadline creates no timeout but still supports abort and cleanup', async () => {
+    vi.useFakeTimers();
+    const child = new FakeChild(false);
+    const controller = new AbortController();
+    const detach = vi.spyOn(controller.signal, 'removeEventListener');
+    const pending = runCommand(
+      { spawn: () => child },
+      { command: 'pi', args: [], timeoutMs: Infinity, signal: controller.signal },
+    );
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(1_000_000);
+    expect(child.kills).toEqual([]);
+    controller.abort();
+    expect(child.kills).toEqual(['SIGTERM']);
+    expect(vi.getTimerCount()).toBe(1);
+    child.emitClose(null, 'SIGTERM');
+    expect(await pending).toMatchObject({ kind: 'terminated', reason: 'aborted' });
+    expect(detach).toHaveBeenCalledWith('abort', expect.any(Function));
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('an empty stdout failure message terminates safely with synchronous close', async () => {
+    vi.useFakeTimers();
+    const child = new FakeChild(true, true);
+    const pending = runCommand(
+      { spawn: () => child },
+      { command: 'noisy', args: [], timeoutMs: 100, onStdout: () => '' },
+    );
+    child.emitStdout('data');
+    expect(await pending).toMatchObject({ kind: 'terminated', reason: 'output', message: '' });
+    expect(child.kills).toEqual(['SIGTERM']);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('terminates a hung child on timeout: SIGTERM first, then SIGKILL after the grace period', async () => {
     vi.useFakeTimers();
     const child = new FakeChild(false);

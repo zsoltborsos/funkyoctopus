@@ -52,12 +52,13 @@ export interface CommandRunFacts {
 export type CommandOutcome =
   | { kind: 'exit'; code: number | null; signal: string | null; facts: CommandRunFacts }
   | { kind: 'terminated'; reason: 'timeout' | 'aborted'; facts: CommandRunFacts }
+  | { kind: 'terminated'; reason: 'output'; message: string; facts: CommandRunFacts }
   | { kind: 'error'; message: string; code: string | undefined; facts: CommandRunFacts };
 
 export interface RunCommandOptions {
   command: string;
   args: string[];
-  /** Hard ceiling; the child is SIGTERM'd, then SIGKILL'd after the grace period. */
+  /** Hard ceiling; SIGTERM then SIGKILL after the grace period. Infinity disables the deadline. */
   timeoutMs: number;
   /** Per-stream retained output ceiling. */
   maxOutputBytes?: number;
@@ -67,6 +68,8 @@ export interface RunCommandOptions {
   env?: NodeJS.ProcessEnv;
   /** External cancellation; the child is terminated like a timeout. */
   signal?: AbortSignal;
+  /** Observes each stdout chunk; a returned string requests failed termination on close. */
+  onStdout?: (chunk: Buffer) => string | undefined;
 }
 
 export interface RunCommandDeps {
@@ -104,13 +107,13 @@ export function runCommand(deps: RunCommandDeps, options: RunCommandOptions): Pr
       droppedBytes += Math.max(0, chunk.length - (stream.byteLength - before));
       log.push(chunk);
     };
-    child.stdout?.on('data', (chunk: Buffer) => push(stdout, chunk));
-    child.stderr?.on('data', (chunk: Buffer) => push(stderr, chunk));
-
+    type Termination = { reason: 'timeout' | 'aborted' } | { reason: 'output'; message: string };
     let settled = false;
-    let terminated: 'timeout' | 'aborted' | null = null;
+    let terminated: Termination | null = null;
     let graceTimer: ReturnType<typeof setTimeout> | undefined;
-    const timeoutTimer = setTimeout(() => terminate('timeout'), options.timeoutMs);
+    const timeoutTimer = options.timeoutMs === Infinity
+      ? undefined
+      : setTimeout(() => terminate({ reason: 'timeout' }), options.timeoutMs);
 
     const facts = (): CommandRunFacts => ({
       stdout: stdout.toString(),
@@ -122,7 +125,7 @@ export function runCommand(deps: RunCommandDeps, options: RunCommandOptions): Pr
     const finish = (outcome: CommandOutcome): void => {
       if (settled) return;
       settled = true;
-      clearTimeout(timeoutTimer);
+      if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
       if (graceTimer !== undefined) clearTimeout(graceTimer);
       detachAbort();
       resolve(outcome);
@@ -132,11 +135,11 @@ export function runCommand(deps: RunCommandDeps, options: RunCommandOptions): Pr
       if (options.signal !== undefined) options.signal.removeEventListener('abort', onAbort);
     };
 
-    const terminate = (reason: 'timeout' | 'aborted'): void => {
+    const terminate = (request: Termination): void => {
       // First termination reason wins; repeated calls must not overwrite the
       // reason or leak a second grace timer.
       if (settled || terminated !== null) return;
-      terminated = reason;
+      terminated = request;
       // Arm the SIGKILL escalation before SIGTERM so a child that closes
       // synchronously on SIGTERM still finds the timer cleared on settle.
       graceTimer = setTimeout(() => {
@@ -146,11 +149,11 @@ export function runCommand(deps: RunCommandDeps, options: RunCommandOptions): Pr
     };
 
     const onAbort = (): void => {
-      terminate('aborted');
+      terminate({ reason: 'aborted' });
     };
 
-    // Register close/error before consulting a pre-aborted signal: a child
-    // that closes synchronously on kill must always find its listeners.
+    // Register close/error before a stdout hook or pre-aborted signal can
+    // kill the child: synchronous close must always find its listeners.
     child.on('error', (error) => {
       finish({
         kind: 'error',
@@ -161,15 +164,21 @@ export function runCommand(deps: RunCommandDeps, options: RunCommandOptions): Pr
     });
     child.on('close', (code, signal) => {
       if (terminated !== null) {
-        finish({ kind: 'terminated', reason: terminated, facts: facts() });
+        finish({ kind: 'terminated', ...terminated, facts: facts() });
       } else {
         finish({ kind: 'exit', code, signal, facts: facts() });
       }
     });
     if (options.signal !== undefined) {
-      if (options.signal.aborted) terminate('aborted');
+      if (options.signal.aborted) terminate({ reason: 'aborted' });
       else options.signal.addEventListener('abort', onAbort, { once: true });
     }
+    child.stdout?.on('data', (chunk: Buffer) => {
+      push(stdout, chunk);
+      const message = options.onStdout?.(chunk);
+      if (message !== undefined) terminate({ reason: 'output', message });
+    });
+    child.stderr?.on('data', (chunk: Buffer) => push(stderr, chunk));
   });
 }
 
