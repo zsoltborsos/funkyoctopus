@@ -1,4 +1,4 @@
-import type { WireCalls } from '../../../src/shared/transport/protocol.ts';
+import type { WireCalls, WireStreams } from '../../../src/shared/transport/protocol.ts';
 
 /**
  * The method table the transport dispatches against. Seams register handlers
@@ -22,6 +22,11 @@ type WireCallHandler<M extends keyof WireCalls> = (
   ctx: CallContext,
 ) => WireCalls[M]['result'] | Promise<WireCalls[M]['result']>;
 
+type WireStreamHandler<M extends keyof WireStreams> = (
+  params: WireStreams[M]['params'],
+  ctx: CallContext,
+) => AsyncIterable<WireStreams[M]['chunk']>;
+
 interface CallEntry {
   readonly kind: 'call';
   readonly handler: CallHandler;
@@ -43,9 +48,14 @@ export class MethodRegistry {
     return this;
   }
 
-  stream(name: string, handler: StreamHandler): this {
+  stream<M extends keyof WireStreams>(name: M, handler: WireStreamHandler<M>): this {
     this.assertFree(name);
-    this.methods.set(name, { kind: 'stream', handler });
+    // The table is deliberately erased at this one boundary: incoming params
+    // remain untrusted, and seam handlers still perform runtime validation.
+    this.methods.set(name, {
+      kind: 'stream',
+      handler: handler as unknown as StreamHandler,
+    });
     return this;
   }
 

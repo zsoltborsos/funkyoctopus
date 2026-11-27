@@ -1,4 +1,4 @@
-import type { ProjectOption } from '../../../src/shared/transport/protocol.ts';
+import type { ChatChunk, ProjectOption } from '../../../src/shared/transport/protocol.ts';
 import type { FoClient } from '../cli/fo-client.ts';
 import { MethodRegistry } from './registry.ts';
 
@@ -22,6 +22,28 @@ export function assertSidecarWireContract(registry: MethodRegistry, client: FoCl
   registry.call('projects.resolve', () => 'not a project');
   // @ts-expect-error — asynchronous handler results must match the map.
   registry.call('projects.resolve', async () => Promise.resolve('not a project'));
+
+  async function* textChunks(text: string): AsyncIterable<ChatChunk> {
+    await Promise.resolve();
+    yield { kind: 'text', delta: text };
+  }
+
+  async function* wrongChunks(): AsyncIterable<number> {
+    await Promise.resolve();
+    yield 42;
+  }
+
+  registry.stream('chat.send', (params, ctx) => {
+    void ctx.signal;
+    return textChunks(params.text);
+  });
+
+  // @ts-expect-error — registrations must use exact WireStreams keys.
+  registry.stream('chat.sned', () => textChunks('ok'));
+  // @ts-expect-error — handler params must match the selected stream.
+  registry.stream('chat.send', (_params: { text: number }) => textChunks('ok'));
+  // @ts-expect-error — yielded chunks must match the selected stream.
+  registry.stream('chat.send', () => wrongChunks());
 
   const resolved: Promise<ProjectOption> = client.call(
     'projects.resolve',
