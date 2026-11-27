@@ -30,9 +30,10 @@ request/response *calls* and server→client *streams*, correlated by id over a
 single WebSocket. The browser never sees a concrete server class; the method
 name is the only coupling. Request/response methods share one `WireCalls`
 map, checked at compile time for browser calls, CLI calls and sidecar
-registration. At runtime the sidecar checks only each frame's routing
-envelope; each method's handler parses its own params, and results are not
-checked (`TASKS.md` T6.5).
+registration. At runtime the registry parses every method's params from
+one table (`server/src/transport/wire-params.ts`) before its handler runs,
+rejecting bad input with `bad_params`; the sidecar refuses to start if a
+table method is unregistered. Results are not checked at runtime.
 
 - **Browser** — Vite 8 + React 19 + Tailwind 4, strict TS project
   references. A DI container (`src/core/container`) resolves seam tokens to
@@ -258,8 +259,8 @@ Nothing above is stubbed; every control reaches the sidecar.
 ## Verification baseline (2026-11-27)
 
 - `npm run verify` (`tsc -b` strict + ESLint with `any`/unused as errors +
-  Vitest): 3136 passed, 1 skipped, in 156 files. Vitest took 43.3 s at a
-  load average of about 8 on 8 cores.
+  Vitest): 3148 passed, 1 skipped, in 158 files. Vitest took 49.5 s at a
+  load average of about 9 on 8 cores.
   Two Vitest projects: `browser` (`src/`, jsdom) and `node` (`server/`,
   `scripts/`). The expected skip is the `pi-contract.test.ts` case that only
   runs once pi-crew binds per session (decision 13).

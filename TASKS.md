@@ -85,58 +85,6 @@ Owner decisions:
 The tree was cleaned (T5.1–T5.5, T5.7), then lifted into a fresh repo as
 one commit (T5.6, 2026-11-23). What remains is under Later.
 
-## T6 — Architecture deepening (review 2026-11-25)
-
-**Evidence:** a whole-codebase architecture review on 2026-11-25 (`main` @
-`31dd0ff`) found six places where a shallow or duplicated module could be
-replaced by one deep module. T6.1–T6.3 landed on 2026-11-25, T6.7 (two
-transcript-reload races) on 2026-11-26 and T6.4 (one external-CLI runner) on
-2026-11-27. T6.5 has acceptance criteria; T6.6 was dropped (2026-11-27).
-
-Rules for every slice:
-- Behaviour-preserving unless a bug is reproduced first with a regression test.
-- Tests go through the new module's interface, not its internals.
-- No decision in force changes. Any slice touching a file that
-  `tools/pi-upkeep` imports also runs `verify:tools`.
-
-### T6.5 Wire methods declared once, with their parser
-
-**Evidence** (survey of `main` @ `130dd23`, 2026-11-27):
-- `WireCalls` has 55 calls (39 take params) and `WireStreams` 4 streams (2
-  take params). 36 parser helpers in `server/src/seams/` and 2 inline checks
-  serve them. Nothing ties a parser's output to `WireCalls[M]['params']`, and
-  13 no-params methods accept any params.
-- Bad input is handled inconsistently: almost every rejection is a plain
-  `Error` with ad-hoc wording; `parseSendParams` silently drops a mistyped
-  `provider` / `model` / `effort`; `runId` is checked three ways, and
-  `helmraiser.approve` / `reject` pass it to the CLI untrimmed;
-  `parseReportWindow`, `parseStatsParams` and `parseScoutLens` re-list
-  literals that `protocol.ts` defines.
-- `registry.stream` takes any name and an untyped handler
-  (`server/src/transport/registry.ts:46`), and nothing checks that every
-  wire method is registered.
-
-Owner decisions (2026-11-27): a hand-written parser table keyed by
-`WireCalls` / `WireStreams`, no validation library. Bad-input rules: a
-wrong type is rejected, never dropped; identifiers are trimmed and must be
-non-empty, with one `runId` rule; unknown fields stay ignored; every
-rejection is a `WireCallError` with code `bad_params`. `projects.*` and
-`vault.resolve` stay in `seams/chat.ts`. T6.6 was dropped.
-
-T6.5a (typed stream registration) landed on 2026-11-27 as `bf5b94e`.
-
-**T6.5b — one parser table. Acceptance:**
-- One table, keyed by every `WireCalls` and `WireStreams` method, holds each
-  method's params parser, typed to return that method's params; the
-  registry takes each method's parser from it.
-- The sidecar refuses to start if a table method is unregistered, and a test
-  proves it.
-- The bad-input rules above hold for every method, with a test per rule; the
-  literal lists come from `protocol.ts` constants.
-- `verify` passes.
-
-Queued in Helmraiser on 2026-11-27 as `wire-params-table`.
-
 ## Later (headlines only)
 
 - Chat fork (pi and Claude tabs).
