@@ -30,7 +30,9 @@ request/response *calls* and server→client *streams*, correlated by id over a
 single WebSocket. The browser never sees a concrete server class; the method
 name is the only coupling. Request/response methods share one `WireCalls`
 map, checked at compile time for browser calls, CLI calls and sidecar
-registration; inbound frames and `fo call` are runtime-validated.
+registration. At runtime the sidecar checks only each frame's routing
+envelope; each method's handler parses its own params, and results are not
+checked (`TASKS.md` T6.5).
 
 - **Browser** — Vite 8 + React 19 + Tailwind 4, strict TS project
   references. A DI container (`src/core/container`) resolves seam tokens to

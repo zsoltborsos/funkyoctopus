@@ -91,8 +91,7 @@ one commit (T5.6, 2026-11-23). What remains is under Later.
 `31dd0ff`) found six places where a shallow or duplicated module could be
 replaced by one deep module. T6.1–T6.3 landed on 2026-11-25, T6.7 (two
 transcript-reload races) on 2026-11-26 and T6.4 (one external-CLI runner) on
-2026-11-27. T6.5–T6.6 are candidates: each is explored with the owner first,
-and is either given acceptance criteria or dropped.
+2026-11-27. T6.5 has acceptance criteria; T6.6 was dropped (2026-11-27).
 
 Rules for every slice:
 - Behaviour-preserving unless a bug is reproduced first with a regression test.
@@ -100,25 +99,51 @@ Rules for every slice:
 - No decision in force changes. Any slice touching a file that
   `tools/pi-upkeep` imports also runs `verify:tools`.
 
-### T6.5 Wire methods declared once, with their parser (explore)
+### T6.5 Wire methods declared once, with their parser
 
-**Evidence:**
-- Every method's params exist as a type in `WireCalls` and again as one of
-  37 hand-written parsers in `server/src/seams/`, and the parsers handle bad
-  input inconsistently (`parseSendParams`).
-- `registry.stream` is not typed against `WireStreams`.
-- `seams/chat.ts` also hosts `projects.*` and `vault.resolve`.
+**Evidence** (survey of `main` @ `130dd23`, 2026-11-27):
+- `WireCalls` has 55 calls (39 take params) and `WireStreams` 4 streams (2
+  take params). 36 parser helpers in `server/src/seams/` and 2 inline checks
+  serve them. Nothing ties a parser's output to `WireCalls[M]['params']`, and
+  13 no-params methods accept any params.
+- Bad input is handled inconsistently: almost every rejection is a plain
+  `Error` with ad-hoc wording; `parseSendParams` silently drops a mistyped
+  `provider` / `model` / `effort`; `runId` is checked three ways, and
+  `helmraiser.approve` / `reject` pass it to the CLI untrimmed;
+  `parseReportWindow`, `parseStatsParams` and `parseScoutLens` re-list
+  literals that `protocol.ts` defines.
+- `registry.stream` takes any name and an untyped handler
+  (`server/src/transport/registry.ts:46`), and nothing checks that every
+  wire method is registered.
 
-### T6.6 Transport-level test fake instead of pass-through clients (explore)
+Owner decisions (2026-11-27): a hand-written parser table keyed by
+`WireCalls` / `WireStreams`, no validation library. Bad-input rules: a
+wrong type is rejected, never dropped; identifiers are trimmed and must be
+non-empty, with one `runId` rule; unknown fields stay ignored; every
+rejection is a `WireCallError` with code `bad_params`. `projects.*` and
+`vault.resolve` stay in `seams/chat.ts`. T6.6 was dropped.
 
-**Evidence:**
-- Most per-seam browser clients are one-line `transport.call` pass-throughs.
-- 14 test files hand-build `WorkflowClient` fakes.
-- The reconnect loop for a stream is written three times
-  (`ChatSession.stopFollowingTransport`, `chat-sessions.service.ts:166`,
-  `helmraiser-notifications.service.ts:58`).
-- This cuts against the "thin transport clients" design, so it pairs with
-  T6.5 or is dropped.
+Two Helmraiser slices, the second after the first lands:
+
+**T6.5a — typed stream registration. Acceptance:**
+- `MethodRegistry.stream` accepts only `WireStreams` keys; its handler
+  receives `WireStreams[M]['params']` and yields `WireStreams[M]['chunk']`,
+  shown by compile-only `@ts-expect-error` cases beside the call ones.
+- Tests that register synthetic streams do it through a test-only helper,
+  as `registerUntypedForTest` does for calls.
+- `verify` passes.
+
+Queued in Helmraiser on 2026-11-27 as `typed-stream-registration`.
+
+**T6.5b — one parser table. Acceptance:**
+- One table, keyed by every `WireCalls` and `WireStreams` method, holds each
+  method's params parser, typed to return that method's params; the
+  registry takes each method's parser from it.
+- The sidecar refuses to start if a table method is unregistered, and a test
+  proves it.
+- The bad-input rules above hold for every method, with a test per rule; the
+  literal lists come from `protocol.ts` constants.
+- `verify` passes.
 
 ## Later (headlines only)
 
