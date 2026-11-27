@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { EventEmitter } from 'node:events';
+import { DEFAULT_KILL_GRACE_MS, type SpawnFn } from '../util/run-command.ts';
 import { join } from 'node:path';
 import {
   DEFAULT_UPKEEP_INTERVAL_MS,
@@ -789,6 +791,58 @@ describe('embedded detection', () => {
 });
 
 describe('production runner', () => {
+  it('a pi command that ignores SIGTERM on abort is killed', async () => {
+    vi.useFakeTimers();
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new EventEmitter(), stderr: new EventEmitter(),
+      kill: vi.fn((_signal?: NodeJS.Signals) => true),
+    });
+    const spawn = vi.fn<SpawnFn>(() => child);
+    const controller = new AbortController();
+    const detach = vi.spyOn(controller.signal, 'removeEventListener');
+    let settled = false;
+    const pending = runPiCommand(['update', '--all'], controller.signal, spawn);
+    void pending.then(() => { settled = true; }, () => { settled = true; });
+    const rejection = expect(pending).rejects.toThrow(
+      'pi update --all exited with code unknown: first\nwarning\nlast\n',
+    );
+    expect(vi.getTimerCount()).toBe(0); // only the caller owns the deadline
+    child.stdout.emit('data', Buffer.from('first\n'));
+    child.stderr.emit('data', Buffer.from('warning\n'));
+    child.stdout.emit('data', Buffer.from('last\n'));
+    controller.abort();
+    expect(child.kill).toHaveBeenCalledExactlyOnceWith('SIGTERM');
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(DEFAULT_KILL_GRACE_MS);
+    expect(child.kill.mock.calls).toEqual([['SIGTERM'], ['SIGKILL']]);
+    expect(settled).toBe(false);
+    child.emit('close', null, 'SIGKILL');
+    await rejection;
+    expect(settled).toBe(true);
+    expect(detach).toHaveBeenCalledWith('abort', expect.any(Function));
+    expect(vi.getTimerCount()).toBe(0);
+    expect(spawn).toHaveBeenCalledWith(expect.any(String), ['update', '--all'], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  });
+
+  it('preserves other spawn errors and their codes', async () => {
+    const spawn: SpawnFn = () => { throw Object.assign(new Error('access denied'), { code: 'EACCES' }); };
+    await expect(runPiCommand([], new AbortController().signal, spawn)).rejects.toMatchObject({
+      message: 'access denied', code: 'EACCES',
+    });
+  });
+
+  it('keeps the unknown-code and no-output exit wording', async () => {
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new EventEmitter(), stderr: new EventEmitter(), kill: vi.fn(() => true),
+    });
+    const pending = runPiCommand(['--version'], new AbortController().signal, () => child);
+    child.emit('close', null, 'SIGTERM');
+    await expect(pending).rejects.toThrow('pi --version exited with code unknown: no output');
+  });
+
   it('runs the binary, bounds output and surfaces exit failures', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'upkeep-'));
     const bin = join(dir, 'pi');

@@ -9,7 +9,7 @@
  * code is not claimed to hot-swap.
  */
 
-import { spawn } from 'node:child_process';
+import { nodeSpawn, runCommand, type SpawnFn } from '../util/run-command.ts';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
@@ -30,7 +30,6 @@ import {
 } from './embedded-state.ts';
 import { evaluateLatest, type LatestDecision } from './stable-latest.ts';
 import { exactStableString } from './versions.ts';
-import { TailBuffer } from '../util/tail-buffer.ts';
 
 export const DEFAULT_UPKEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 /** `pi update --all` gets five minutes; longer means the run is abandoned. */
@@ -75,44 +74,30 @@ function isProjectLocalBin(dir: string): boolean {
  * binary is absent, an exit error for a nonzero status, or whatever the child
  * reported. Aborts on `signal` so the caller can abandon a hung updater.
  */
-export function runPiCommand(args: string[], signal: AbortSignal): Promise<string> {
-  return new Promise<string>((resolve, reject) => {
-    const child = spawn(resolveGlobalPi(), args, { stdio: ['ignore', 'pipe', 'pipe'] });
-    const retained = new TailBuffer(MAX_OUTPUT_BYTES);
-    child.stdout?.on('data', (chunk: Buffer) => retained.push(chunk));
-    child.stderr?.on('data', (chunk: Buffer) => retained.push(chunk));
-    let settled = false;
-    const onAbort = (): void => {
-      child.kill('SIGTERM');
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
-    const detach = (): void => signal.removeEventListener('abort', onAbort);
-    child.on('error', (error) => {
-      if (settled) return;
-      settled = true;
-      detach();
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        reject(new MissingBinaryError('pi: command not found'));
-      } else {
-        reject(error);
-      }
-    });
-    child.on('close', (code) => {
-      if (settled) return;
-      settled = true;
-      detach();
-      const output = retained.toString();
-      if (code === 0) {
-        resolve(output);
-      } else {
-        reject(
-          new Error(
-            `pi ${args.join(' ')} exited with code ${code ?? 'unknown'}: ${output || 'no output'}`,
-          ),
-        );
-      }
-    });
+export async function runPiCommand(
+  args: string[],
+  signal: AbortSignal,
+  spawn: SpawnFn = nodeSpawn,
+): Promise<string> {
+  const outcome = await runCommand({ spawn }, {
+    command: resolveGlobalPi(),
+    args,
+    signal,
+    maxOutputBytes: MAX_OUTPUT_BYTES,
+    timeoutMs: Infinity, // Upkeep and version reads own their deadlines through the abort signal.
   });
+  if (outcome.kind === 'error') {
+    if (outcome.code === 'ENOENT') throw new MissingBinaryError('pi: command not found');
+    const error: NodeJS.ErrnoException = new Error(outcome.message);
+    if (outcome.code !== undefined) error.code = outcome.code;
+    throw error;
+  }
+  const output = outcome.facts.log;
+  if (outcome.kind === 'exit' && outcome.code === 0) return output;
+  const code = outcome.kind === 'exit' ? outcome.code : null;
+  throw new Error(
+    `pi ${args.join(' ')} exited with code ${code ?? 'unknown'}: ${output || 'no output'}`,
+  );
 }
 
 /**
