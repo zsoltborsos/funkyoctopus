@@ -123,17 +123,7 @@ non-empty, with one `runId` rule; unknown fields stay ignored; every
 rejection is a `WireCallError` with code `bad_params`. `projects.*` and
 `vault.resolve` stay in `seams/chat.ts`. T6.6 was dropped.
 
-Two Helmraiser slices, the second after the first lands:
-
-**T6.5a — typed stream registration. Acceptance:**
-- `MethodRegistry.stream` accepts only `WireStreams` keys; its handler
-  receives `WireStreams[M]['params']` and yields `WireStreams[M]['chunk']`,
-  shown by compile-only `@ts-expect-error` cases beside the call ones.
-- Tests that register synthetic streams do it through a test-only helper,
-  as `registerUntypedForTest` does for calls.
-- `verify` passes.
-
-Queued in Helmraiser on 2026-11-27 as `typed-stream-registration`.
+T6.5a (typed stream registration) landed on 2026-11-27 as `bf5b94e`.
 
 **T6.5b — one parser table. Acceptance:**
 - One table, keyed by every `WireCalls` and `WireStreams` method, holds each
@@ -144,6 +134,8 @@ Queued in Helmraiser on 2026-11-27 as `typed-stream-registration`.
 - The bad-input rules above hold for every method, with a test per rule; the
   literal lists come from `protocol.ts` constants.
 - `verify` passes.
+
+Queued in Helmraiser on 2026-11-27 as `wire-params-table`.
 
 ## Later (headlines only)
 
