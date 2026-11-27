@@ -48,6 +48,8 @@ export async function createApp(
   if (serveUiDir !== undefined) await assertNoSymlinks(serveUiDir);
   const app = Fastify({
     logger: {
+      // Tests keep warnings and errors only: info lines flood every verify run.
+      level: process.env.VITEST ? 'warn' : 'info',
       transport: { target: 'pino-pretty', options: { translateTime: 'HH:MM:ss', ignore: 'pid,hostname' } },
     },
   });
