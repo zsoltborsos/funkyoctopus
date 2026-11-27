@@ -94,6 +94,19 @@ describe('fo call commands', () => {
     expect(seen).toEqual({ x: 1 });
   });
 
+  it('a call without params JSON sends no params, as the browser does, so no-params methods accept it', async () => {
+    let seen: unknown = 'unset';
+    const url = await startTransport((registry) => {
+      registerUntypedForTest(registry, 'bare', (params) => {
+        seen = params;
+        return { ok: true };
+      });
+    });
+    const result = await run(['call', 'bare'], url);
+    expect(result.code).toBe(0);
+    expect(seen).toBeUndefined();
+  });
+
   it('refuses every stream method, pointing at fo send: a raw chat.send must not skip the Claude chat rule', async () => {
     let streamed = 0;
     const url = await startTransport((registry) => {

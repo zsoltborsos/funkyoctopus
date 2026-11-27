@@ -206,7 +206,9 @@ function parseCommand(argv: readonly string[]): Parsed {
     case 'call': {
       if (rest.length === 0) throw new UsageError('call needs a method name');
       if (rest.length > 2) throw new UsageError('call takes a method and optional params JSON');
-      let params: unknown = null;
+      // No JSON means no params, as the browser sends them: `null` is a value
+      // that no-params methods rightly refuse.
+      let params: unknown;
       if (rest.length === 2) {
         try {
           params = JSON.parse(rest[1] as string);
