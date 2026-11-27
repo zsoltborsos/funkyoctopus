@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { nodeSpawn, runCommand, type SpawnFn } from '../util/run-command.ts';
 import { setBackend, trackBackend } from '../health.ts';
 
 /** What running `lb` produced. Injectable so tests need no store or CLI. */
@@ -30,47 +30,44 @@ function lbEnv(): NodeJS.ProcessEnv {
 }
 
 /**
- * The `lb` runner over `exec` (the process boundary). Leeboard is optional: a
+ * The `lb` runner over `spawn` (the process boundary). Leeboard is optional: a
  * missing `lb` is marked on the status strip as `not_installed` and said once
  * per process, however often the panel, the project list or a turn's end asks
  * again. Once `lb` answers (even with a failure), the mark is dropped.
  */
 export function createLbRunner(
-  exec: typeof execFile = execFile,
+  spawn: SpawnFn = nodeSpawn,
   warn: (message: string) => void = console.warn,
 ): LbCliRunner {
   let missingLogged = false;
-  return (args) =>
-    new Promise((resolve) => {
-      exec(
-        'lb',
-        args,
-        { timeout: LB_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, env: lbEnv() },
-        (error, stdout, stderr) => {
-          // Resolved, never rejected: missing commands and non-zero exits are values.
-          const raw = error as (Error & { code?: unknown; killed?: boolean }) | null;
-          const code = !raw
-            ? 0
-            : typeof raw.code === 'number'
-              ? raw.code
-              : raw.code === 'ENOENT'
-                ? LB_NOT_FOUND
-                : raw.killed
-                  ? LB_TIMED_OUT
-                  : 1;
-          if (code === LB_NOT_FOUND) {
-            setBackend('leeboard', 'not_installed');
-            if (!missingLogged) {
-              missingLogged = true;
-              warn("[leeboard] lb is not installed (not found on PATH): the Leeboard panel and Leeboard's project list are off");
-            }
-          } else {
-            trackBackend('leeboard', false);
-          }
-          resolve({ code, stdout, stderr });
-        },
-      );
+  return async (args) => {
+    const outcome = await runCommand({ spawn }, {
+      command: 'lb',
+      args,
+      timeoutMs: LB_TIMEOUT_MS,
+      maxOutputBytes: 8 * 1024 * 1024,
+      env: lbEnv(),
     });
+    // Resolved, never rejected: missing commands and non-zero exits are values.
+    let code = outcome.kind === 'exit'
+      ? outcome.code ?? 1
+      : outcome.kind === 'error' && outcome.code === 'ENOENT'
+        ? LB_NOT_FOUND
+        : outcome.kind === 'terminated' && outcome.reason === 'timeout'
+          ? LB_TIMED_OUT
+          : 1;
+    if (code === 0 && outcome.facts.droppedBytes > 0) code = 1;
+    if (code === LB_NOT_FOUND) {
+      setBackend('leeboard', 'not_installed');
+      if (!missingLogged) {
+        missingLogged = true;
+        warn("[leeboard] lb is not installed (not found on PATH): the Leeboard panel and Leeboard's project list are off");
+      }
+    } else {
+      trackBackend('leeboard', false);
+    }
+    return { code, stdout: outcome.facts.stdout, stderr: outcome.facts.stderr };
+  };
 }
 
 export const defaultLbRunner: LbCliRunner = createLbRunner();

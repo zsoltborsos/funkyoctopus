@@ -1,4 +1,6 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { EventEmitter } from 'node:events';
+import type { CommandChild, SpawnFn } from '../util/run-command.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,8 +8,35 @@ import { knownProjects, projectPathIndex } from './registry.ts';
 import { remapCwd } from './remap.ts';
 import { defaultLbRunner, LB_TIMEOUT_MS, type LbInvocation, type LbCliRunner } from '../leeboard/cli.ts';
 
-const execFile = vi.hoisted(() => vi.fn());
-vi.mock('node:child_process', () => ({ execFile }));
+const nodeSpawn = vi.hoisted(() => vi.fn<SpawnFn>());
+vi.mock('../util/run-command.ts', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../util/run-command.ts')>(),
+  nodeSpawn,
+}));
+
+function fixtureChild(
+  error: (Error & { code?: unknown; killed?: boolean }) | null,
+  stdout: string,
+  stderr: string,
+): CommandChild {
+  const child = Object.assign(new EventEmitter(), {
+    stdout: new EventEmitter(), stderr: new EventEmitter(),
+  });
+  queueMicrotask(() => {
+    child.stdout.emit('data', Buffer.from(stdout));
+    child.stderr.emit('data', Buffer.from(stderr));
+    if (!error) child.emit('close', 0, null);
+    else if (typeof error.code === 'number') child.emit('close', error.code, null);
+    else if (!error.killed) child.emit('error', error);
+    // A timeout fixture stays alive until the real runner terminates it.
+  });
+  return Object.assign(child, {
+    kill: vi.fn((signal?: NodeJS.Signals) => {
+      child.emit('close', null, signal ?? 'SIGTERM');
+      return true;
+    }),
+  });
+}
 
 function runner(payload: Partial<LbInvocation>): LbCliRunner {
   return vi.fn((args) => {
@@ -27,6 +56,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await rm(scratch, { recursive: true, force: true });
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe('defaultLbRunner', () => {
@@ -40,18 +70,16 @@ describe('defaultLbRunner', () => {
   ])('resolves CLI success/failure as a value (%s)', async (error, code) => {
     // A missing lb is said once per process; this is not the test of that.
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    execFile.mockImplementation((
-      _file: string,
-      _args: string[],
-      _options: unknown,
-      callback: (error: Error | null, stdout: string, stderr: string) => void,
-    ) => callback(error, 'output', 'diagnostic'));
-    await expect(defaultLbRunner(['project', 'list', '--json'])).resolves.toEqual({
+    vi.useFakeTimers();
+    nodeSpawn.mockImplementation(() => fixtureChild(error, 'output', 'diagnostic'));
+    const pending = expect(defaultLbRunner(['project', 'list', '--json'])).resolves.toEqual({
       code, stdout: 'output', stderr: 'diagnostic',
     });
-    expect(execFile).toHaveBeenLastCalledWith(
+    await vi.advanceTimersByTimeAsync(LB_TIMEOUT_MS);
+    await pending;
+    expect(nodeSpawn).toHaveBeenLastCalledWith(
       'lb', ['project', 'list', '--json'],
-      { timeout: LB_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, env: expect.any(Object) }, expect.any(Function),
+      { stdio: ['ignore', 'pipe', 'pipe'], env: expect.any(Object) },
     );
   });
 
@@ -59,14 +87,13 @@ describe('defaultLbRunner', () => {
     vi.stubEnv('LEEBOARD_SESSION', 'someone-elses-session');
     vi.stubEnv('LEEBOARD_HARNESS', 'pi');
     vi.stubEnv('LEEBOARD_HOME', '/tmp/a-store');
-    execFile.mockImplementation((_file: string, _args: string[], _options: unknown, callback: (error: Error | null, stdout: string, stderr: string) => void) =>
-      callback(null, '', ''));
+    nodeSpawn.mockImplementation(() => fixtureChild(null, '', ''));
     try {
       await defaultLbRunner(['brief', '--json']);
     } finally {
       vi.unstubAllEnvs();
     }
-    const env = (execFile.mock.lastCall?.[2] as { env: NodeJS.ProcessEnv }).env;
+    const env = (nodeSpawn.mock.lastCall?.[2] as { env: NodeJS.ProcessEnv }).env;
     expect(env.LEEBOARD_SESSION).toBeUndefined();
     expect(env.LEEBOARD_HARNESS).toBeUndefined();
     expect(env.LEEBOARD_HOME).toBe('/tmp/a-store');
