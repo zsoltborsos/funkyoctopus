@@ -144,6 +144,8 @@ spawn, a different contract). `runCommand` moves to `server/src/util/`. The
   imports `node:child_process` other than `util/run-command.ts`.
 - `npm run verify` and `npm run verify:tools` pass.
 
+Queued in Helmraiser on 2026-11-27 as `one-external-cli-runner`.
+
 ### T6.5 Wire methods declared once, with their parser (explore)
 
 **Evidence:**
