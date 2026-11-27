@@ -52,7 +52,7 @@ describe('Claude SDK drift', () => {
       if (failure === 'null-exit') result.code = null;
       if (failure === 'truncated') result.facts.droppedBytes = 1;
       if (failure === 'malformed') result.facts.stdout = 'unreadable';
-      if (failure === 'timeout') vi.mocked(deps.run).mockResolvedValue({ kind: 'terminated', reason: 'timeout', facts: result.facts });
+      if (failure === 'timeout') vi.mocked(deps.run).mockResolvedValue({ kind: 'terminated', reason: 'timeout', code: null, signal: 'SIGTERM', facts: result.facts });
       if (failure === 'error') vi.mocked(deps.run).mockResolvedValue({ kind: 'error', message: 'nope', code: 'ENOENT', facts: result.facts });
     }
     expect(await detectClaudeSdkDrift(deps)).toEqual({ status: 'unknown', cliVersion: null, sdkVersion: '0.3.302' });

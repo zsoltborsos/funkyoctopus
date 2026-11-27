@@ -827,6 +827,41 @@ describe('production runner', () => {
     });
   });
 
+  it.each([0, 2])('preserves a graceful pi exit with code %s after abort', async (code) => {
+    vi.useFakeTimers();
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new EventEmitter(), stderr: new EventEmitter(),
+      kill: vi.fn((_signal?: NodeJS.Signals) => true),
+    });
+    const controller = new AbortController();
+    const detach = vi.spyOn(controller.signal, 'removeEventListener');
+    let settled = false;
+    const pending = runPiCommand(['update', '--all'], controller.signal, () => child);
+    void pending.then(() => { settled = true; }, () => { settled = true; });
+    const result = pending.then(
+      (output) => ({ output }),
+      (error: unknown) => ({ error }),
+    );
+    child.stdout.emit('data', Buffer.from('before\n'));
+    controller.abort();
+    expect(child.kill).toHaveBeenCalledExactlyOnceWith('SIGTERM');
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    child.stderr.emit('data', Buffer.from('after\n'));
+    child.emit('close', code, null);
+    if (code === 0) {
+      expect(await result).toEqual({ output: 'before\nafter\n' });
+    } else {
+      expect(await result).toMatchObject({
+        error: { message: 'pi update --all exited with code 2: before\nafter\n' },
+      });
+    }
+    await vi.advanceTimersByTimeAsync(DEFAULT_KILL_GRACE_MS);
+    expect(child.kill).toHaveBeenCalledTimes(1);
+    expect(detach).toHaveBeenCalledWith('abort', expect.any(Function));
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('preserves other spawn errors and their codes', async () => {
     const spawn: SpawnFn = () => { throw Object.assign(new Error('access denied'), { code: 'EACCES' }); };
     await expect(runPiCommand([], new AbortController().signal, spawn)).rejects.toMatchObject({

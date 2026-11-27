@@ -147,6 +147,79 @@ describe('runCommand outcomes', () => {
 });
 
 describe('runCommand timeout and abort', () => {
+  it.each(['output', 'timeout', 'aborted'] as const)('keeps %s termination pending when signal delivery emits an error', async (reason) => {
+    vi.useFakeTimers();
+    const child = new FakeChild(false);
+    const controller = new AbortController();
+    const detach = vi.spyOn(controller.signal, 'removeEventListener');
+    child.kill = (signal) => {
+      child.kills.push(signal ?? 'SIGTERM');
+      child.emitError(Object.assign(new Error('kill EPERM'), { code: 'EPERM', syscall: 'kill' }));
+      return false;
+    };
+    let settled = false;
+    const pending = runCommand(
+      { spawn: () => child },
+      {
+        command: 'noisy', args: [], timeoutMs: 100, killGraceMs: 50,
+        signal: controller.signal,
+        ...(reason === 'output' ? { onStdout: () => 'too much output' } : {}),
+      },
+    ).then((outcome) => {
+      settled = true;
+      return outcome;
+    });
+    child.emitStdout('output');
+    if (reason === 'aborted') controller.abort();
+    if (reason === 'timeout') await vi.advanceTimersByTimeAsync(100);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(child.kills).toEqual(['SIGTERM']);
+    expect(settled).toBe(false);
+    expect(detach).not.toHaveBeenCalled();
+    child.emitStderr('late diagnostic');
+    await vi.advanceTimersByTimeAsync(50);
+    expect(child.kills).toEqual(['SIGTERM', 'SIGKILL']);
+    expect(settled).toBe(false);
+    child.emitClose(null, 'SIGKILL');
+    const outcome = await pending;
+    expect(outcome).toMatchObject({
+      kind: 'terminated', reason,
+      facts: { stdout: 'output', stderr: 'late diagnostic', log: 'outputlate diagnostic' },
+      ...(reason === 'output' ? { message: 'too much output' } : {}),
+    });
+    expect(detach).toHaveBeenCalledWith('abort', expect.any(Function));
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('still reports a spawn failure after a pre-aborted signal requests termination', async () => {
+    vi.useFakeTimers();
+    const child = new FakeChild(false);
+    const controller = new AbortController();
+    controller.abort();
+    const pending = runCommand(
+      { spawn: () => child },
+      { command: 'missing', args: [], timeoutMs: 100, signal: controller.signal },
+    );
+    child.emitError(Object.assign(enoentError(), { syscall: 'spawn missing' }));
+    expect(await pending).toMatchObject({ kind: 'error', code: 'ENOENT' });
+    expect(child.kills).toEqual(['SIGTERM']);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('retains the close code and signal after requested termination', async () => {
+    vi.useFakeTimers();
+    const child = new FakeChild(false);
+    const controller = new AbortController();
+    const pending = runCommand(
+      { spawn: () => child },
+      { command: 'pi', args: [], timeoutMs: Infinity, signal: controller.signal },
+    );
+    controller.abort();
+    child.emitClose(2, null);
+    expect(await pending).toMatchObject({ kind: 'terminated', reason: 'aborted', code: 2, signal: null });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('the stdout hook ends the run as failed and escalates to SIGKILL', async () => {
     vi.useFakeTimers();
     const child = new FakeChild(false);
@@ -183,7 +256,7 @@ describe('runCommand timeout and abort', () => {
     expect(settled).toBe(false);
     child.emitClose(null, 'SIGKILL');
     expect(await pending).toEqual({
-      kind: 'terminated', reason: 'output', message: 'output rejected',
+      kind: 'terminated', reason: 'output', message: 'output rejected', code: null, signal: 'SIGKILL',
       facts: { stdout: 'acceptedrejectedlate', stderr: '', log: 'acceptedrejectedlate', droppedBytes: 0 },
     });
     expect(vi.getTimerCount()).toBe(0);

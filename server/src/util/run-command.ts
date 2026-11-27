@@ -51,8 +51,8 @@ export interface CommandRunFacts {
 
 export type CommandOutcome =
   | { kind: 'exit'; code: number | null; signal: string | null; facts: CommandRunFacts }
-  | { kind: 'terminated'; reason: 'timeout' | 'aborted'; facts: CommandRunFacts }
-  | { kind: 'terminated'; reason: 'output'; message: string; facts: CommandRunFacts }
+  | { kind: 'terminated'; reason: 'timeout' | 'aborted'; code: number | null; signal: string | null; facts: CommandRunFacts }
+  | { kind: 'terminated'; reason: 'output'; message: string; code: number | null; signal: string | null; facts: CommandRunFacts }
   | { kind: 'error'; message: string; code: string | undefined; facts: CommandRunFacts };
 
 export interface RunCommandOptions {
@@ -155,6 +155,10 @@ export function runCommand(deps: RunCommandDeps, options: RunCommandOptions): Pr
     // Register close/error before a stdout hook or pre-aborted signal can
     // kill the child: synchronous close must always find its listeners.
     child.on('error', (error) => {
+      // A failed kill emits an error too: keep the requested termination and
+      // escalation alive until close. Spawn failures (even after a pre-abort)
+      // still settle as errors rather than being mistaken for kill failures.
+      if (terminated !== null && (error as NodeJS.ErrnoException).syscall === 'kill') return;
       finish({
         kind: 'error',
         message: messageOf(error),
@@ -164,7 +168,7 @@ export function runCommand(deps: RunCommandDeps, options: RunCommandOptions): Pr
     });
     child.on('close', (code, signal) => {
       if (terminated !== null) {
-        finish({ kind: 'terminated', ...terminated, facts: facts() });
+        finish({ kind: 'terminated', ...terminated, code, signal, facts: facts() });
       } else {
         finish({ kind: 'exit', code, signal, facts: facts() });
       }

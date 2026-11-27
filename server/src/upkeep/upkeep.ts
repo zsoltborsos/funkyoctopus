@@ -93,8 +93,9 @@ export async function runPiCommand(
     throw error;
   }
   const output = outcome.facts.log;
-  if (outcome.kind === 'exit' && outcome.code === 0) return output;
-  const code = outcome.kind === 'exit' ? outcome.code : null;
+  // A child that handles SIGTERM still owns its final exit status.
+  const code = outcome.code;
+  if (code === 0) return output;
   throw new Error(
     `pi ${args.join(' ')} exited with code ${code ?? 'unknown'}: ${output || 'no output'}`,
   );

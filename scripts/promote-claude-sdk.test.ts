@@ -119,7 +119,7 @@ describe('Claude promotion candidates', () => {
         stderr: '', log: '', droppedBytes: mode === 'truncated' ? 1 : 0 } };
     const run = vi.fn().mockResolvedValue(outcome);
     if (mode === 'reject') run.mockRejectedValue(new Error('failed'));
-    if (mode === 'timeout') run.mockResolvedValue({ kind: 'terminated', reason: 'timeout', facts: outcome.facts });
+    if (mode === 'timeout') run.mockResolvedValue({ kind: 'terminated', reason: 'timeout', code: null, signal: 'SIGTERM', facts: outcome.facts });
     if (mode === 'error') run.mockResolvedValue({ kind: 'error', code: 'ENOENT', message: 'missing', facts: outcome.facts });
     expect(await readNpmSdkVersion(null, run)).toBeNull();
   });

@@ -354,6 +354,40 @@ describe('runHelmraiserJson', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it.each([undefined, 2])('keeps stdout overflow as bad output when signal delivery fails', async (tailLines) => {
+    vi.useFakeTimers();
+    const child = fakeChild();
+    child.kill = vi.fn(() => {
+      child.emit('error', Object.assign(new Error('kill EPERM'), { code: 'EPERM', syscall: 'kill' }));
+      return false;
+    });
+    let settled = false;
+    const pending = runHelmraiserJson(['status', '--json'], {
+      spawnFn: spawnReturning(child),
+      ...(tailLines !== undefined ? { tailLines } : {}),
+    });
+    void pending.then(() => { settled = true; }, () => { settled = true; });
+    // Handle rejection without asserting until close, so an early error is
+    // diagnosed by the pending-settlement assertion rather than left unhandled.
+    const result = pending.catch((error: unknown) => error);
+    child.stdout.emit('data', Buffer.alloc(4 * 1024 * 1024 + 1, 'x'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(child.kill).toHaveBeenCalledExactlyOnceWith('SIGTERM');
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(DEFAULT_KILL_GRACE_MS);
+    expect(child.kill).toHaveBeenCalledTimes(2);
+    expect(child.kill).toHaveBeenNthCalledWith(2, 'SIGKILL');
+    expect(settled).toBe(false);
+    child.emit('close', null, 'SIGKILL');
+    expect(await result).toMatchObject({
+      code: 'helmraiser_bad_output',
+      message: tailLines === undefined
+        ? 'helmraiser status produced more than 4 MiB of stdout'
+        : 'helmraiser status produced a line longer than 4 MiB',
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('settles exactly once when error is followed by close', async () => {
     const child = fakeChild();
     const pending = runHelmraiserJson(['status', '--json'], { bin: 'sq', spawnFn: spawnReturning(child) });
