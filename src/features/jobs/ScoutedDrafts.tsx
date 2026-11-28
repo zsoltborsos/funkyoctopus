@@ -59,6 +59,9 @@ export function ScoutedDrafts({
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const request = useRef(0);
   const removed = useRef(new Set<string>());
+  // Rows whose discussion the service accepted: a same-batch duplicate click
+  // must not clear the accepted one's pending state when it is refused.
+  const discussing = useRef(new Set<string>());
 
   // A new status asks again; the last failure no longer stands, while the drafts shown stay.
   const [askedFor, setAskedFor] = useState(refreshToken);
@@ -126,6 +129,8 @@ export function ScoutedDrafts({
   const discuss = async (draft: HelmraiserScoutedDraft): Promise<void> => {
     if (!draft.path) return;
     const key = draftKey(draft);
+    if (discussing.current.has(key)) return;
+    discussing.current.add(key);
     patchRow(key, { pending: true, error: null });
     try {
       // A new pi tab in the draft's project, so no tab's conversation is replaced.
@@ -133,6 +138,7 @@ export function ScoutedDrafts({
     } catch (error) {
       patchRow(key, { error: errorText(error) });
     } finally {
+      discussing.current.delete(key);
       patchRow(key, { pending: false });
     }
   };

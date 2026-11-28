@@ -480,11 +480,12 @@ function OpenTabMenu({
               key={kind}
               type="button"
               role="menuitem"
+              disabled={disabled}
               onClick={() => {
                 setMenuOpen(false);
                 onPick(kind);
               }}
-              className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left font-mono text-sm text-text hover:bg-accent-soft"
+              className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left font-mono text-sm text-text hover:bg-accent-soft disabled:opacity-50"
             >
               <span aria-hidden="true" className={`shrink-0 font-bold ${tone}`}>
                 {glyph}

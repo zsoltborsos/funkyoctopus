@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { Container } from '@core/container/container.ts';
 import { ContainerProvider } from '@core/container/ContainerContext.tsx';
 import { ShellContext } from '@core/shell/shell-context.ts';
+import { ShellProvider } from '@core/shell/ShellProvider.tsx';
+import { useShell } from '@core/shell/useShell.ts';
 import type { ShellState } from '@core/shell/shell.types.ts';
 import type {
   EngineKind,
@@ -84,6 +86,12 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+/** The real shell's draft, for tests that check what the composer actually holds. */
+function DraftProbe() {
+  const shell = useShell();
+  return <div aria-label="shell draft">{shell.chatDraft}</div>;
+}
+
 function mount(
   briefs: LeeboardBriefResult[] = [{ brief: FULL }],
   review: LeeboardReviewResult | Promise<LeeboardReviewResult> = NO_REVIEW,
@@ -91,6 +99,7 @@ function mount(
   routed: LeeboardOpenResult = { open: [] },
   mine: LeeboardAskedResult = { asked: [] },
   holds?: LeeboardHoldsResult,
+  realShell = false,
 ) {
   const container = new Container();
   // The tab's folder, as its slot reports it.
@@ -163,12 +172,22 @@ function mount(
   } as unknown as LeeboardClient);
   render(
     <ContainerProvider container={container}>
-      <ShellContext.Provider value={shell}>
-        <div className="flex">
-          <LeeboardPanel />
-        </div>
-        <HandOffSink />
-      </ShellContext.Provider>
+      {realShell ? (
+        <ShellProvider>
+          <div className="flex">
+            <LeeboardPanel />
+          </div>
+          <HandOffSink />
+          <DraftProbe />
+        </ShellProvider>
+      ) : (
+        <ShellContext.Provider value={shell}>
+          <div className="flex">
+            <LeeboardPanel />
+          </div>
+          <HandOffSink />
+        </ShellContext.Provider>
+      )}
     </ContainerProvider>,
   );
   const spine = () => screen.getByRole('navigation', { name: 'Leeboard' });
@@ -278,6 +297,23 @@ describe('LeeboardPanel: content', () => {
     expect(composed).toHaveLength(1);
     expect(tabs.create).toHaveBeenCalledTimes(1);
     expect(within(pane()).getByRole('button', { name: 'review with an agent ▾' })).toBeEnabled();
+  });
+
+  it('disables both engine choices while the review lock is held', async () => {
+    const { open, pane, tabs, composed } = mount(undefined, DIGEST);
+    await open('Digest');
+    await userEvent.click(await within(pane()).findByRole('button', { name: 'review with an agent ▾' }));
+    const menu = within(pane()).getByRole('menu', { name: 'review with an agent' });
+    const items = within(menu).getAllByRole('menuitem');
+    let release: (() => void) | null = null;
+    act(() => { release = tabs.reviewNavigation.tryAcquire(); });
+    await waitFor(() => expect(items[0]).toBeDisabled());
+    expect(items[1]).toBeDisabled();
+    await userEvent.click(items[0]!);
+    expect(composed).toEqual([]);
+    expect(tabs.create).not.toHaveBeenCalled();
+    act(() => { release?.(); });
+    await waitFor(() => expect(items[0]).toBeEnabled());
   });
 
   it('shows a failed review opening and clears the error on a successful retry', async () => {
@@ -558,21 +594,20 @@ const routedRow = (id: string, title: string, to: string, chatId: string | null,
 
 describe('LeeboardPanel: take it (T3 L5)', () => {
   it('take it waits for the review lock', async () => {
-    const { open, pane, composed, tabs } = mount([{ brief: FULL }], NO_REVIEW, (id) => ({
+    const { open, pane, tabs } = mount([{ brief: FULL }], NO_REVIEW, (id) => ({
       entry: { ...FULL.inbox[0]!, id, body: 'Build the panel.' },
-    }));
+    }), undefined, undefined, undefined, true);
     let release: (() => void) | null = null;
     act(() => { release = tabs.reviewNavigation.tryAcquire(); });
     await open('Inbox');
     const take = await within(pane()).findByRole('button', { name: 'take it' });
     expect(take).toBeDisabled();
     await userEvent.click(take);
-    expect(composed).toEqual([]);
+    expect(screen.getByLabelText('shell draft').textContent).toBe('');
     act(() => { release?.(); });
     await waitFor(() => expect(take).toBeEnabled());
     await userEvent.click(take);
-    await waitFor(() => expect(composed).toHaveLength(1));
-    expect(composed[0]).toMatchObject({ chatId: 'main', options: { focus: true, append: true } });
+    await waitFor(() => expect(screen.getByLabelText('shell draft').textContent).toContain('Build the panel.'));
   });
 
   it("puts the entry's prompt, unsent and focused, into this tab's composer", async () => {

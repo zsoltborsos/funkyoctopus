@@ -428,6 +428,25 @@ describe('ScoutedDrafts', () => {
     expect(screen.getByLabelText('chat draft')).toHaveTextContent('Title: Repair flaky probe');
   });
 
+  it('leaves the accepted discussion pending when a same-batch duplicate is refused', async () => {
+    const s = setup();
+    await screen.findByText('SCOUTED (2)');
+    let release = () => {};
+    s.create.mockImplementationOnce(() => new Promise<string>((resolve) => { release = () => resolve('main'); }));
+    const draftRow = row('Cache expensive status reads');
+    const button = (name: string) => within(draftRow).getByRole('button', { name });
+    const discuss = button('DISCUSS');
+    act(() => { fireEvent.click(discuss); fireEvent.click(discuss); });
+    await waitFor(() => expect(s.create).toHaveBeenCalledOnce());
+    // Only the accepted hand-off owns this row's pending state: its other actions wait too.
+    expect(button('DISCUSS')).toBeDisabled();
+    expect(button('QUEUE')).toBeDisabled();
+    expect(button('DROP')).toBeDisabled();
+    await act(async () => { release(); await Promise.resolve(); });
+    await waitFor(() => expect(button('QUEUE')).toBeEnabled());
+    expect(button('DISCUSS')).toBeEnabled();
+  });
+
   it.each(['success', 'failure'])('holds the discussion lock across unmount/remount while the tab opens, and releases after %s', async (outcome) => {
     const s = setup();
     await screen.findByText('SCOUTED (2)');
