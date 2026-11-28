@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { useEffect } from 'react';
 import { describe, expect, it, vi, type Mock } from 'vitest';
 import type { HelmraiserScoutedDraft } from '@shared/transport/protocol.ts';
+import { CHAT_NOT_FOUND, UNAVAILABLE_CODES, WireCallError } from '@shared/transport/errors.ts';
+import { START_COMMANDS } from '@core/transport/humane-error.ts';
 import { Container } from '@core/container/container.ts';
 import { ContainerProvider } from '@core/container/ContainerContext.tsx';
 import { ShellProvider } from '@core/shell/ShellProvider.tsx';
@@ -14,6 +16,7 @@ import { HandOffSink } from '@features/chat/HandOffSink.tsx';
 import { PROMPT_HAND_OFF, PromptHandOff } from '@features/chat/prompt-hand-off.service.ts';
 import { WORKFLOW } from './workflow.client.ts';
 import { ScoutedDrafts } from './ScoutedDrafts.tsx';
+import { QUEUED_WITHOUT_ORIGIN } from './queue-with-origin.ts';
 import { makeHelmraiserStatus } from './__fixtures__/helmraiser-status.ts';
 
 const PATH_A = '/work/alpha/.helmraiser/tasks/cache.md';
@@ -226,6 +229,84 @@ describe('ScoutedDrafts', () => {
     await user.click(within(draftRow).getByRole('button', { name: 'CONFIRM QUEUE' }));
     await waitFor(() => expect(queue).toHaveBeenCalledWith(PATH_A, 'fo:/sessions/current.jsonl'));
     expect(currentChat).toHaveBeenCalledOnce();
+  });
+
+  it('queues without an origin and says so when the chat has closed', async () => {
+    const user = userEvent.setup();
+    const { queue, onQueueSuccess } = setup({
+      currentChat: vi.fn().mockRejectedValue(new WireCallError('no chat x', CHAT_NOT_FOUND)),
+    });
+    const draftRow = await screen.findByRole('article', { name: /Cache expensive/ });
+    await user.click(within(draftRow).getByRole('button', { name: 'QUEUE' }));
+    await user.click(within(draftRow).getByRole('button', { name: 'CONFIRM QUEUE' }));
+    const notice = await screen.findByRole('status');
+    expect(notice).toHaveTextContent(QUEUED_WITHOUT_ORIGIN);
+    expect(notice).toHaveClass('text-attention');
+    expect(notice.parentElement).toBe(screen.getByRole('region', { name: 'Scouted drafts' }));
+    expect(notice.closest('article')).toBeNull();
+    expect(queue).toHaveBeenCalledExactlyOnceWith(PATH_A, undefined);
+    expect(screen.queryByRole('article', { name: /Cache expensive/ })).not.toBeInTheDocument();
+    expect(row('Repair flaky probe')).toBeInTheDocument();
+    expect(onQueueSuccess).toHaveBeenCalledOnce();
+  });
+
+  it('clears the closed-chat notice on the next confirmed queue even if it fails', async () => {
+    const user = userEvent.setup();
+    const { queue } = setup({ currentChat: vi.fn().mockRejectedValue(new WireCallError('no chat x', CHAT_NOT_FOUND)) });
+    const first = await screen.findByRole('article', { name: /Cache expensive/ });
+    await user.click(within(first).getByRole('button', { name: 'QUEUE' }));
+    await user.click(within(first).getByRole('button', { name: 'CONFIRM QUEUE' }));
+    await screen.findByText(QUEUED_WITHOUT_ORIGIN);
+    queue.mockRejectedValueOnce(new Error('queue refused'));
+    const second = row('Repair flaky probe');
+    await user.click(within(second).getByRole('button', { name: 'QUEUE' }));
+    expect(screen.getByText(QUEUED_WITHOUT_ORIGIN)).toBeInTheDocument();
+    await user.click(within(second).getByRole('button', { name: 'CONFIRM QUEUE' }));
+    expect(await within(second).findByRole('alert')).toHaveTextContent('queue refused');
+    expect(screen.queryByText(QUEUED_WITHOUT_ORIGIN)).not.toBeInTheDocument();
+  });
+
+  it('clears the closed-chat notice on a status refresh', async () => {
+    const user = userEvent.setup();
+    const { rerender, container, onQueueSuccess } = setup({
+      currentChat: vi.fn().mockRejectedValue(new WireCallError('no chat x', CHAT_NOT_FOUND)),
+    });
+    const first = await screen.findByRole('article', { name: /Cache expensive/ });
+    await user.click(within(first).getByRole('button', { name: 'QUEUE' }));
+    await user.click(within(first).getByRole('button', { name: 'CONFIRM QUEUE' }));
+    await screen.findByText(QUEUED_WITHOUT_ORIGIN);
+    rerender(
+      <ContainerProvider container={container}>
+        <ShellProvider>
+          <ScoutedDrafts refreshToken={makeHelmraiserStatus()} onQueueSuccess={onQueueSuccess} />
+        </ShellProvider>
+      </ContainerProvider>,
+    );
+    expect(screen.queryByText(QUEUED_WITHOUT_ORIGIN)).not.toBeInTheDocument();
+  });
+
+  it('queues with no notice when there is no current chat', async () => {
+    const user = userEvent.setup();
+    const { queue } = setup({ currentChat: vi.fn().mockResolvedValue(null) });
+    const first = await screen.findByRole('article', { name: /Cache expensive/ });
+    await user.click(within(first).getByRole('button', { name: 'QUEUE' }));
+    await user.click(within(first).getByRole('button', { name: 'CONFIRM QUEUE' }));
+    await waitFor(() => expect(screen.queryByRole('article', { name: /Cache expensive/ })).not.toBeInTheDocument());
+    expect(queue).toHaveBeenCalledExactlyOnceWith(PATH_A, undefined);
+    expect(screen.queryByText(QUEUED_WITHOUT_ORIGIN)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [new WireCallError('missing CLI', UNAVAILABLE_CODES.helmraiser), START_COMMANDS[UNAVAILABLE_CODES.helmraiser].hint],
+    ['raw thrown value', 'the draft action failed'],
+  ])('shows a humane queue failure for %s', async (error, message) => {
+    const user = userEvent.setup();
+    setup({ queue: vi.fn().mockRejectedValue(error) });
+    const first = await screen.findByRole('article', { name: /Cache expensive/ });
+    await user.click(within(first).getByRole('button', { name: 'QUEUE' }));
+    await user.click(within(first).getByRole('button', { name: 'CONFIRM QUEUE' }));
+    expect(await within(first).findByRole('alert')).toHaveTextContent(message);
+    expect(within(first).getByRole('button', { name: 'CONFIRM QUEUE' })).toBeEnabled();
   });
 
   it('omits queue origin when current chat is null', async () => {

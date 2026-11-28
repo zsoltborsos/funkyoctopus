@@ -1,10 +1,12 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { HELMRAISER_DROP_CLASSES, type HelmraiserDropClass, type HelmraiserScoutedDraft, type HelmraiserStatus } from '@shared/transport/protocol.ts';
 import { useService } from '@core/container/useService.ts';
+import { humaneError } from '@core/transport/humane-error.ts';
 import { CHAT_ORCHESTRATOR } from '@features/chat/chat-orchestrator.client.ts';
 import { CHAT_SESSIONS } from '@features/chat/chat-sessions.service.ts';
 import { PROMPT_HAND_OFF } from '@features/chat/prompt-hand-off.service.ts';
 import { WORKFLOW } from './workflow.client.ts';
+import { QUEUED_WITHOUT_ORIGIN, queueWithOrigin } from './queue-with-origin.ts';
 
 const discussDraftPrompt = (draft: HelmraiserScoutedDraft): string =>
   `Help me refine this Helmraiser draft.\n\nProject: ${draft.project}\nTitle: ${draft.title}\nTask file: ${draft.path ?? 'unavailable'}\n\nRead the task file, help refine it, and queue it only when I am happy with it.`;
@@ -37,7 +39,7 @@ const DROP_CLASS_NOTES: Record<HelmraiserDropClass, string> = {
   duplicate: 'already tracked, fixed, or the same as another draft',
   unusable: 'real and wanted, but needs too much rework to queue',
 };
-const errorText = (error: unknown): string => error instanceof Error ? error.message : String(error);
+const errorText = (error: unknown): string => humaneError(error, 'the draft action failed').message;
 
 export function ScoutedDrafts({
   refreshToken,
@@ -56,6 +58,7 @@ export function ScoutedDrafts({
   const handOff = useService(PROMPT_HAND_OFF);
   const [drafts, setDrafts] = useState<HelmraiserScoutedDraft[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [queueNotice, setQueueNotice] = useState<string | null>(null);
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const request = useRef(0);
   const removed = useRef(new Set<string>());
@@ -68,6 +71,7 @@ export function ScoutedDrafts({
   if (askedFor !== refreshToken) {
     setAskedFor(refreshToken);
     setLoadError(null);
+    setQueueNotice(null);
   }
 
   useEffect(() => {
@@ -101,10 +105,11 @@ export function ScoutedDrafts({
   const queue = async (draft: HelmraiserScoutedDraft): Promise<void> => {
     if (!draft.path) return;
     const key = draftKey(draft);
+    setQueueNotice(null);
     patchRow(key, { pending: true, error: null });
     try {
-      const current = await orchestrator.currentChat();
-      await workflow.queue(draft.path, current ? `fo:${current.path}` : undefined);
+      const { closedChat } = await queueWithOrigin(workflow, orchestrator, draft.path);
+      setQueueNotice(closedChat ? QUEUED_WITHOUT_ORIGIN : null);
       remove(draft);
       await onQueueSuccess();
     } catch (error) {
@@ -157,6 +162,7 @@ export function ScoutedDrafts({
       <Heading className="font-mono text-xs text-muted">
         {mode === 'unqueued' ? 'UNQUEUED DRAFTS' : 'SCOUTED'}{drafts !== null ? ` (${drafts.length})` : ''}
       </Heading>
+      {queueNotice && <p role="status" className="font-mono text-xs text-attention">{queueNotice}</p>}
       {drafts === null && <p className="font-mono text-sm text-muted">loading {mode} drafts…</p>}
       {loadError && <p role="alert" className="font-mono text-sm text-danger">⚠ {loadError}</p>}
       {!loadError && drafts?.length === 0 && (

@@ -257,6 +257,25 @@ describe('FROM CHAT Helmraiser task drafting', () => {
     });
   });
 
+  it('shows the send error when drafting from chat fails', async () => {
+    const user = userEvent.setup();
+    const { transport, workflow } = await setup();
+    await user.click(screen.getByRole('button', { name: 'NEW TASK' }));
+    await user.type(screen.getByLabelText('Title'), 'Owner title');
+    await user.type(screen.getByLabelText('Goal'), 'Owner goal');
+    await user.click(screen.getByRole('button', { name: 'FROM CHAT' }));
+    act(() => transport.sendStream().handlers.onEnd({ message: 'model unreachable' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('⚠ model unreachable');
+    expect(screen.queryByText('⚠ the agent did not return a task block')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Title')).toHaveValue('Owner title');
+    expect(screen.getByLabelText('Goal')).toHaveValue('Owner goal');
+    expect(screen.getByRole('button', { name: 'FROM CHAT' })).toBeEnabled();
+    expect(workflow.draft).not.toHaveBeenCalled();
+    expect(workflow.propose).not.toHaveBeenCalled();
+    expect(workflow.queue).not.toHaveBeenCalled();
+  });
+
   it('prevents duplicate drafting and releases the pending state after cancellation', async () => {
     const user = userEvent.setup();
     const { transport, chatSession } = await setup();

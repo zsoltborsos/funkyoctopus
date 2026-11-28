@@ -6,7 +6,7 @@ import type {
   HelmraiserStatusResuming,
   HelmraiserStatusRunning,
 } from '@shared/transport/protocol.ts';
-import { wireErrorCode } from '@shared/transport/errors.ts';
+import { humaneError } from '@core/transport/humane-error.ts';
 import { useService } from '@core/container/useService.ts';
 import { CHAT_ORCHESTRATOR, type ChatOrchestrator, type ChatTurnOptions } from '@features/chat/chat-orchestrator.client.ts';
 import { CHAT_SESSION, type ChatSession } from '@features/chat/chat-session.service.ts';
@@ -14,6 +14,7 @@ import { TAB_MODEL, type TabModel } from '@features/chat/tab-models.ts';
 import { useTabIdentity } from '@features/chat/useTabIdentity.ts';
 import { NotInstalled } from '@core/transport/NotInstalled.tsx';
 import { WORKFLOW } from './workflow.client.ts';
+import { QUEUED_WITHOUT_ORIGIN, queueWithOrigin } from './queue-with-origin.ts';
 import { useJobs } from './useJobs.ts';
 import { ActionButton } from './ActionButton.tsx';
 import { AwaitingRow } from './AwaitingRow.tsx';
@@ -47,11 +48,10 @@ const FAILED_SHOWN = 5;
 const hhmm = (date: Date): string =>
   `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 
-/** Raw message plus typed wire code, ready to render inline in the form. */
+/** Humane message plus a wire code, unless the message already explains unavailability. */
 const intakeError = (error: unknown): { message: string; code?: string } => {
-  const message = error instanceof Error ? error.message : String(error);
-  const code = wireErrorCode(error);
-  return code === undefined ? { message } : { message, code };
+  const { message, code, unavailable } = humaneError(error, 'the task action failed');
+  return code === null || unavailable ? { message } : { message, code };
 };
 
 /** The chat folder when known, then today's preference fallback, then the first project. */
@@ -207,60 +207,51 @@ export function JobsPanel() {
     }
     // No effort: the saved effort may not be on this model's ladder (the
     // composer checks it against the models list), so the model's default applies.
+    let reply: Awaited<ReturnType<ChatSession['sendAndWait']>>;
     try {
-      const reply = await source.session.sendAndWait(CHAT_TO_HELMRAISER_INSTRUCTION, opts);
-      // Only the final assistant reply is authoritative. Narration emitted
-      // before a tool call may look like a task, but is not the turn's answer.
-      const finalStep = reply.steps.at(-1);
-      const parsed = parseHelmraiserTaskBlock(finalStep?.kind === 'text' ? finalStep.text : '');
-      setFlow((current) => {
-        if (!current) return current;
-        if (!parsed.ok) {
-          return {
-            ...current,
-            pending: null,
-            error: { message: 'the agent did not return a task block' },
-          };
-        }
-        return {
-          ...current,
-          title: parsed.title,
-          goal: parsed.body,
-          pending: null,
-          error: null,
-        };
-      });
-    } catch {
+      reply = await source.session.sendAndWait(CHAT_TO_HELMRAISER_INSTRUCTION, opts);
+    } catch (error) {
       setFlow((current) => (current ? {
         ...current,
         pending: null,
-        error: { message: 'the agent did not return a task block' },
+        error: { message: humaneError(error, 'the chat turn failed').message },
       } : current));
+      return;
     }
+    // Only the final assistant reply is authoritative. Narration emitted
+    // before a tool call may look like a task, but is not the turn's answer.
+    const finalStep = reply.steps.at(-1);
+    const parsed = parseHelmraiserTaskBlock(finalStep?.kind === 'text' ? finalStep.text : '');
+    setFlow((current) => {
+      if (!current) return current;
+      if (!parsed.ok) {
+        return {
+          ...current,
+          pending: null,
+          error: { message: 'the agent did not return a task block' },
+        };
+      }
+      return {
+        ...current,
+        title: parsed.title,
+        goal: parsed.body,
+        pending: null,
+        error: null,
+      };
+    });
   };
 
   const propose = async () => {
     if (!flow) return;
     setFlow({ ...flow, error: null, pending: 'propose' });
     try {
-      const draft = await workflow.draft(flow.project, flow.title, flow.goal);
-      setFlow((f) => (f ? { ...f, draftPath: draft.path } : f));
-      const proposal = await workflow.propose(draft.path);
-      setFlow((f) => (f ? { ...f, preview: proposal, pending: null } : f));
-    } catch (error) {
-      setFlow((f) => (f ? {
-        ...f,
-        pending: null,
-        error: intakeError(error),
-      } : f));
-    }
-  };
-
-  const retryPropose = async () => {
-    if (!flow?.draftPath) return;
-    setFlow({ ...flow, error: null, pending: 'propose' });
-    try {
-      const proposal = await workflow.propose(flow.draftPath);
+      let path = flow.draftPath;
+      if (path === null) {
+        const draft = await workflow.draft(flow.project, flow.title, flow.goal);
+        path = draft.path;
+        setFlow((f) => (f ? { ...f, draftPath: draft.path } : f));
+      }
+      const proposal = await workflow.propose(path);
       setFlow((f) => (f ? { ...f, preview: proposal, pending: null } : f));
     } catch (error) {
       setFlow((f) => (f ? {
@@ -275,10 +266,10 @@ export function JobsPanel() {
     if (!flow?.preview) return;
     setFlow((f) => (f ? { ...f, error: null, pending: 'queue' } : f));
     try {
-      const current = await source.orchestrator.currentChat();
-      await workflow.queue(flow.preview.path, current ? `fo:${current.path}` : undefined);
+      const { closedChat } = await queueWithOrigin(workflow, source.orchestrator, flow.preview.path);
       await jobs.refresh();
       setFlow(null);
+      if (closedChat) setResumeNote({ text: QUEUED_WITHOUT_ORIGIN, attention: true });
     } catch (error) {
       setFlow((f) => (f ? {
         ...f,
@@ -366,7 +357,7 @@ export function JobsPanel() {
           onFromChat={() => void draftFromChat()}
           onClose={() => setFlow(null)}
           onPropose={() => void propose()}
-          onRetry={() => void retryPropose()}
+          onRetry={() => void propose()}
           onQueue={() => void queueDraft()}
           onDiscard={discard}
         />
@@ -492,6 +483,7 @@ function IntakeForm({ flow, known, busy, chatBusy, chatTitle, onPatch, onFromCha
   onDiscard: () => void;
 }) {
   const pending = flow.pending !== null;
+  const fieldsDisabled = pending || flow.draftPath !== null;
   const canPropose = !busy && flow.project !== '' && flow.title.trim() !== '' && flow.goal.trim() !== '';
   const draftAlreadyExists = flow.error?.message.includes('task file already exists') ?? false;
   // After a successful draft anything failing is propose-side: the owner can fix
@@ -540,7 +532,7 @@ function IntakeForm({ flow, known, busy, chatBusy, chatTitle, onPatch, onFromCha
               Project
               <select
                 value={flow.project}
-                disabled={pending}
+                disabled={fieldsDisabled}
                 onChange={(event) => onPatch({ project: event.target.value })}
                 className="rounded border border-border bg-bg px-2 py-1 text-xs text-text focus:border-accent focus:outline-none"
               >
@@ -552,7 +544,7 @@ function IntakeForm({ flow, known, busy, chatBusy, chatTitle, onPatch, onFromCha
               Title
               <input
                 value={flow.title}
-                disabled={pending}
+                disabled={fieldsDisabled}
                 maxLength={120}
                 onChange={(event) => onPatch({ title: event.target.value })}
                 className="w-full rounded border border-border bg-bg px-2 py-1 text-xs text-text focus:border-accent focus:outline-none"
@@ -563,7 +555,7 @@ function IntakeForm({ flow, known, busy, chatBusy, chatTitle, onPatch, onFromCha
             Goal
             <textarea
               value={flow.goal}
-              disabled={pending}
+              disabled={fieldsDisabled}
               rows={8}
               maxLength={MAX_HELMRAISER_TASK_BODY_CHARS}
               onChange={(event) => onPatch({ goal: event.target.value })}

@@ -2,7 +2,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, describe, expect, it, type Mock, vi } from 'vitest';
 import type { HelmraiserReportWindow } from '@shared/transport/protocol.ts';
-import { WireCallError } from '@shared/transport/errors.ts';
+import { CHAT_NOT_FOUND, UNAVAILABLE_CODES, WireCallError } from '@shared/transport/errors.ts';
+import { START_COMMANDS } from '@core/transport/humane-error.ts';
 import { MemoryStorageAdapter } from '@shared/storage/memory-storage.adapter.ts';
 import { Container } from '@core/container/container.ts';
 import { ContainerProvider } from '@core/container/ContainerContext.tsx';
@@ -23,6 +24,7 @@ import { WORKFLOW } from './workflow.client.ts';
 import { HELMRAISER_MONITOR, type HelmraiserMonitorSnapshot } from './helmraiser-monitor.service.ts';
 import { scoutSettingsFixture } from './scout-settings.fixture.ts';
 import { JobsPanel } from './JobsPanel.tsx';
+import { QUEUED_WITHOUT_ORIGIN } from './queue-with-origin.ts';
 import { addQueueHolds, makeHelmraiserStatus } from './__fixtures__/helmraiser-status.ts';
 import { makeHelmraiserReport } from './__fixtures__/helmraiser-report.ts';
 import { makeHelmraiserStats, makeStatsScoutRow } from './__fixtures__/helmraiser-stats.ts';
@@ -139,7 +141,7 @@ function renderPanel(
   const chatSession = {
     getSnapshot: () => chatSnapshot,
     subscribe: () => () => undefined,
-    sendAndWait: vi.fn(),
+    sendAndWait: vi.fn().mockResolvedValue({ id: 'reply', role: 'assistant', steps: [], createdAt: 0, streaming: false }),
   };
   // Chat navigations go through the tabs; a new tab resolves as the shown one here.
   const create = vi.fn().mockResolvedValue('main');
@@ -577,6 +579,38 @@ describe('JobsPanel', () => {
       await waitFor(() => expect(screen.queryByLabelText('Goal')).not.toBeInTheDocument());
     });
 
+    it('queues without an origin when the pinned chat has closed', async () => {
+      const user = userEvent.setup();
+      const { queue, refresh, currentChat } = renderPanel();
+      await fillForm(user);
+      await user.click(screen.getByRole('button', { name: 'PROPOSE' }));
+      currentChat.mockRejectedValue(new WireCallError('no chat x', CHAT_NOT_FOUND));
+      refresh.mockClear();
+      await user.click(await screen.findByRole('button', { name: 'QUEUE' }));
+      const notice = await screen.findByText(QUEUED_WITHOUT_ORIGIN);
+      expect(notice).toHaveAttribute('role', 'status');
+      expect(notice).toHaveClass('text-attention');
+      expect(queue).toHaveBeenCalledExactlyOnceWith(PROPOSAL.path, undefined);
+      expect(refresh).toHaveBeenCalledOnce();
+      expect(screen.queryByRole('button', { name: 'QUEUE' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'DISCARD' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'NEW TASK' })).toBeEnabled();
+    });
+
+    it.each([
+      [new WireCallError('missing CLI', UNAVAILABLE_CODES.helmraiser), START_COMMANDS[UNAVAILABLE_CODES.helmraiser].hint],
+      ['raw thrown value', 'the task action failed'],
+    ])('shows a humane intake failure for %s', async (error, message) => {
+      const user = userEvent.setup();
+      renderPanel(() => undefined, {}, { draft: vi.fn().mockRejectedValue(error) });
+      await fillForm(user);
+      await user.click(screen.getByRole('button', { name: 'PROPOSE' }));
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent(`⚠ ${message}`);
+      expect(alert).not.toHaveTextContent('(helmraiser_unavailable)');
+      expect(alert).not.toHaveTextContent('raw thrown value');
+    });
+
     it('queues without origin when there is no current conversation', async () => {
       const user = userEvent.setup();
       const { queue } = renderPanel(() => undefined, {}, {}, {
@@ -646,6 +680,37 @@ describe('JobsPanel', () => {
       expect(proposeOverride).toHaveBeenCalledTimes(2);
       expect(proposeOverride).toHaveBeenNthCalledWith(2, PROPOSAL.path);
       expect(draft).toHaveBeenCalledOnce();
+    });
+
+    it('locks the draft fields once the draft is saved', async () => {
+      const user = userEvent.setup();
+      const propose = vi.fn().mockRejectedValueOnce(new Error('propose failed')).mockResolvedValueOnce(PROPOSAL);
+      const { draft } = renderPanel(() => undefined, {}, { propose });
+      await fillForm(user);
+      await user.click(screen.getByRole('button', { name: 'PROPOSE' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('propose failed');
+      for (const label of ['Project', 'Title', 'Goal']) expect(screen.getByLabelText(label)).toBeDisabled();
+      expect(screen.getByLabelText('Project')).toHaveValue(KNOW_A.path);
+      expect(screen.getByLabelText('Title')).toHaveValue('New task');
+      expect(screen.getByLabelText('Goal')).toHaveValue('Describe the work.');
+      await user.click(screen.getByRole('button', { name: 'RETRY PROPOSE' }));
+      await screen.findByRole('button', { name: 'DISCARD' });
+      expect(propose).toHaveBeenCalledTimes(2);
+      expect(propose).toHaveBeenNthCalledWith(1, PROPOSAL.path);
+      expect(propose).toHaveBeenNthCalledWith(2, PROPOSAL.path);
+      expect(draft).toHaveBeenCalledOnce();
+      await user.click(screen.getByRole('button', { name: 'DISCARD' }));
+      await user.click(screen.getByRole('button', { name: 'NEW TASK' }));
+      for (const label of ['Project', 'Title', 'Goal']) expect(screen.getByLabelText(label)).toBeEnabled();
+    });
+
+    it('keeps fields editable when draft creation fails before saving a file', async () => {
+      const user = userEvent.setup();
+      renderPanel(() => undefined, {}, { draft: vi.fn().mockRejectedValue(new Error('task file already exists')) });
+      await fillForm(user);
+      await user.click(screen.getByRole('button', { name: 'PROPOSE' }));
+      await screen.findByRole('alert');
+      for (const label of ['Project', 'Title', 'Goal']) expect(screen.getByLabelText(label)).toBeEnabled();
     });
 
     it('an existing-draft failure keeps the typed values and suggests a different title', async () => {
