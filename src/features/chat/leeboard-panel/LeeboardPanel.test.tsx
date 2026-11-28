@@ -646,6 +646,8 @@ describe('LeeboardPanel: take it (T3 L5)', () => {
     });
     act(() => { fireEvent.click(take); fireEvent.click(take); });
     await act(async () => { await Promise.resolve(); });
+    // Both clicks reached the service; the second was refused there, not by the UI.
+    expect(calls).toBe(2);
     expect(within(pane()).getByRole('button', { name: 'taking…' })).toBeDisabled();
     expect(composed).toEqual([]);
     await act(async () => {
