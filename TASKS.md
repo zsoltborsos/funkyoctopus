@@ -85,6 +85,37 @@ Owner decisions:
 The tree was cleaned (T5.1–T5.5, T5.7), then lifted into a fresh repo as
 one commit (T5.6, 2026-11-23). What remains is under Later.
 
+## T7 — Architecture deepening (review 2026-11-28)
+
+**Evidence:** a second architecture review (`main` @ `bcf7840`) after T6
+landed. Each candidate is explored with the owner, then either queued in
+Helmraiser with its own acceptance block or dropped.
+
+Rules for every slice:
+- Behaviour-preserving, except for rule changes the owner decides and the
+  brief states.
+- Tests go through the new module's interface.
+- A slice touching a file that `tools/pi-upkeep` imports also runs
+  `verify:tools`.
+
+Queued in Helmraiser:
+- T7.1 `crew-ledger`: one crew ledger decides live crew transitions for
+  activity and notifications (owner rule 2026-11-28: agents without a row
+  are not reported).
+- T7.2 `state-file-store`: one atomic write and one tolerant read for the
+  slots, models and commands state files.
+
+To explore, in order:
+- T7.3 Per-tab composer store and one prompt hand-off (`ShellProvider`,
+  `ChatPanel`, `AwaitingRow`, `ScoutedDrafts`, `useTakeIt`).
+- T7.4 A narrow pi session port for `PiChat` (`pi-chat.test.ts`: 74 casts,
+  7-argument constructor).
+- T7.5 The live Claude process carved out of `ClaudeCodeChat`.
+- T7.6 Stored-session history read side (two pi directory walks, two
+  text-extraction rules).
+- Then: the Helmraiser intake flow out of `JobsPanel`, and one notification
+  delivery policy.
+
 ## Later (headlines only)
 
 - Chat fork (pi and Claude tabs).
