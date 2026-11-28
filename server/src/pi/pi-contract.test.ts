@@ -39,11 +39,11 @@ import {
   SessionManager,
   SettingsManager,
   getAgentDir,
-  type AgentSession,
   type AgentSessionServices,
   type SessionShutdownEvent,
 } from '@earendil-works/pi-coding-agent';
 import { CREW_TOOLS } from '../../../src/shared/transport/protocol.ts';
+import { asSession } from '../test/scripted-pi-session.ts';
 import { CREW_RUNTIME_KEY } from './crew.ts';
 import { customMessageChunkFromEntry } from './custom-message.ts';
 import { thinkingLevelsFor } from './model-catalog.ts';
@@ -222,7 +222,7 @@ describe('pi contract (installed SDK)', () => {
     // A minimal stand-in for the surface pi's runtime touches on the way to the
     // factory when no extension handles session_before_switch/session_shutdown.
     let disposed = 0;
-    const fakeSession = {
+    const fakeSession = asSession({
       sessionFile: undefined,
       sessionManager: SessionManager.inMemory(process.cwd()),
       extensionRunner: { hasHandlers: () => false, emit: () => Promise.resolve(undefined) },
@@ -230,7 +230,7 @@ describe('pi contract (installed SDK)', () => {
       dispose: () => {
         disposed += 1;
       },
-    } as unknown as AgentSession;
+    });
     const services = { cwd: process.cwd(), agentDir: tempDir() } as unknown as AgentSessionServices;
     const runtime = new AgentSessionRuntime(fakeSession, services, unreachableSessionReplacementFactory());
     await expect(runtime.newSession()).rejects.toThrow(/replacement factory is unreachable/);
@@ -242,7 +242,7 @@ describe('pi contract (installed SDK)', () => {
 
   it('8. teardown parity: AgentSessionRuntime.dispose() aborts, emits exactly session_shutdown{quit}, disposes, then settles credential writes', async () => {
     const recorded: unknown[] = [];
-    const fakeSession = {
+    const fakeSession = asSession({
       abort: () => {
         recorded.push(['abort']);
         return Promise.resolve();
@@ -257,7 +257,7 @@ describe('pi contract (installed SDK)', () => {
       dispose: () => {
         recorded.push(['dispose']);
       },
-    } as unknown as AgentSession;
+    });
     const services = {
       cwd: process.cwd(),
       agentDir: tempDir(),

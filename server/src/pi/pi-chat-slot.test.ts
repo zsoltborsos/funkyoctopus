@@ -15,7 +15,7 @@ import {
 } from '@earendil-works/pi-coding-agent';
 import type { ChatChunk } from '../../../src/shared/transport/protocol.ts';
 import type { SessionRef } from '../chat-engine.ts';
-import type { ModelCatalog } from './model-catalog.ts';
+import { asSession, asSessionManager, asModelCatalog } from '../test/scripted-pi-session.ts';
 import { PiChat, type PiChatHistorySources, type PiChatSlotOptions } from './pi-chat.ts';
 import { SlotChannel } from '../slot-channel.ts';
 import { RawSessionHost } from './session-host.ts';
@@ -76,10 +76,10 @@ class SlotSession {
     () =>
       new Promise<void>((resolve) => {
         this.isStreaming = true;
-        this.emit({ type: 'agent_start' } as never);
+        this.emit({ type: 'agent_start' });
         this.finish = () => {
           this.isStreaming = false;
-          this.emit({ type: 'agent_end', messages: [], willRetry: false } as never);
+          this.emit({ type: 'agent_end', messages: [], willRetry: false });
           resolve();
         };
       }),
@@ -94,7 +94,7 @@ function scripted(built: SlotSession[] = []) {
     seq += 1;
     const session = new SlotSession(fakeManager(`s${seq}`));
     built.push(session);
-    return Promise.resolve(session as unknown as AgentSession);
+    return Promise.resolve(asSession(session));
   };
 }
 
@@ -103,7 +103,7 @@ function onBuiltManager(ids: string[]) {
   return async (_root: string, manager: () => Promise<SessionManager>) => {
     const built = await manager();
     ids.push(built.getSessionId());
-    return new SlotSession(built) as unknown as AgentSession;
+    return asSession(new SlotSession(built));
   };
 }
 
@@ -113,7 +113,7 @@ function piChat(
   sessionDir?: string,
 ): PiChat {
   return new PiChat(
-    {} as ModelCatalog,
+    asModelCatalog({}),
     factory,
     allowAll,
     sessionDir,
@@ -208,7 +208,7 @@ describe('PiChat teardown reasons', () => {
       return Promise.resolve();
     });
     vi.spyOn(SessionManager, 'open').mockReturnValue(
-      fakeManager('stored', tmpdir()) as unknown as SessionManager,
+      asSessionManager(fakeManager('stored', tmpdir())),
     );
     const chat = piChat(scripted(), {}, dir);
     chat.prewarm();
@@ -234,7 +234,7 @@ describe('PiChat teardown reasons', () => {
       return Promise.resolve();
     });
     const chat = new PiChat(
-      {} as ModelCatalog,
+      asModelCatalog({}),
       scripted(),
       () => Promise.reject(new Error('vault unreadable')),
       undefined,
@@ -288,7 +288,7 @@ describe('PiChat identity hook', () => {
   it('reports the held session as it changes, and null when it goes', async () => {
     const seen: (SessionRef | null)[] = [];
     vi.spyOn(SessionManager, 'open').mockReturnValue(
-      fakeManager('stored', tmpdir()) as unknown as SessionManager,
+      asSessionManager(fakeManager('stored', tmpdir())),
     );
     const chat = piChat(scripted());
     chat.onIdentity((ref) => seen.push(ref));
@@ -473,7 +473,7 @@ describe('PiChat session choice', () => {
       async (_root, manager) => {
         const sessionManager = await manager();
         built.push(sessionManager);
-        return new SlotSession(sessionManager) as unknown as AgentSession;
+        return asSession(new SlotSession(sessionManager));
       },
       { root, fresh: true },
       dir,
@@ -553,7 +553,7 @@ describe('PiChat subagents left running', () => {
   it('counts the active subagents of sessions the slot switched away from', async () => {
     const active = new Map<string, number>();
     vi.spyOn(SessionManager, 'open').mockImplementation(
-      (path: string) => fakeManager(path.replace(/^\/sessions\/|\.jsonl$/g, ''), tmpdir()) as unknown as SessionManager,
+      (path: string) => asSessionManager(fakeManager(path.replace(/^\/sessions\/|\.jsonl$/g, ''), tmpdir())),
     );
     const chat = piChat(onBuiltManager([]), { crewActive: (id) => active.get(id) ?? 0 }, dir);
     chat.prewarm();
@@ -663,7 +663,7 @@ describe('PiChat approvals on the observe stream', () => {
     const built: SlotSession[] = [];
     const channel = new SlotChannel('pi');
     const chat = new PiChat(
-      {} as ModelCatalog,
+      asModelCatalog({}),
       scripted(built),
       () =>
         Promise.resolve({

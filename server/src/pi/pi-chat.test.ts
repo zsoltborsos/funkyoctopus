@@ -13,27 +13,7 @@ import { FOLDER_NOT_FOUND, wireErrorCode } from '../../../src/shared/transport/e
 import type { ProjectPaths } from '../projects/registry.ts';
 import { PiChat, type PiChatHistorySources } from './pi-chat.ts';
 import { SlotChannel } from '../slot-channel.ts';
-import type { ModelCatalog } from './model-catalog.ts';
-
-/** Just enough SessionManager for the transcript/identity reads PiChat makes. */
-function scriptedManager(
-  file = '/sessions/scripted.jsonl',
-  entries: unknown[] = [],
-  cwd = '/workspace',
-) {
-  return {
-    getSessionFile: () => file,
-    getSessionId: () => 'scripted',
-    getCwd: () => cwd,
-    getSessionName: () => undefined,
-    getHeader: () => ({ timestamp: '2026-07-25T10:00:00.000Z' }),
-    getEntries: () => entries,
-    buildContextEntries: () => [],
-    // The live leaf is the current tip — the last appended entry.
-    getLeafId: () => ((entries.at(-1) as { id?: string } | undefined)?.id ?? 'leaf-1'),
-    isPersisted: () => true,
-  };
-}
+import { asSession, asSessionManager, asModelCatalog, scriptedManager } from '../test/scripted-pi-session.ts';
 
 /**
  * History sources that never leave the test: no Leeboard CLI, no owner store.
@@ -47,16 +27,14 @@ function hermeticSources(): PiChatHistorySources {
   };
 }
 
+type ScriptedCustomMessage = Extract<
+  Extract<AgentSessionEvent, { type: 'message_end' }>['message'],
+  { role: 'custom' }
+>;
+
 /** A role-custom message plus its persisted entry, as pi writes them. */
 interface ScriptedCustom {
-  message: {
-    role: 'custom';
-    customType: string;
-    content: unknown;
-    display: boolean;
-    details: unknown;
-    timestamp: number;
-  };
+  message: ScriptedCustomMessage;
   entry: {
     type: 'custom_message';
     id: string;
@@ -94,6 +72,11 @@ const scriptedCustom = (
   },
 });
 
+/** These fixtures deliberately omit fields from full pi events/messages. */
+function partialEvent(event: object): AgentSessionEvent {
+  return event as AgentSessionEvent;
+}
+
 class ScriptedSession {
   isStreaming = false;
   readonly dispose = vi.fn();
@@ -117,7 +100,7 @@ class ScriptedSession {
     // pi appends the custom_message entry right after _emit (the listener runs
     // before persistence), so the entry is written before any microtask that
     // reads getEntries() back.
-    this.emit({ type: 'message_end', message: custom.message } as never);
+    this.emit({ type: 'message_end', message: custom.message });
     this.appendEntry(custom.entry);
   }
 
@@ -133,34 +116,34 @@ class ScriptedSession {
    * client turn, so the shared mapping path is exercised end to end.
    */
   runTriggered(): void {
-    this.emit({ type: 'agent_start' } as never);
-    this.emit({
+    this.emit({ type: 'agent_start' });
+    this.emit(partialEvent({
       type: 'message_update',
       assistantMessageEvent: { type: 'text_delta', delta: 'report: ' },
-    } as never);
-    this.emit({
+    }));
+    this.emit(partialEvent({
       type: 'message_update',
       assistantMessageEvent: { type: 'text_delta', delta: 'done' },
-    } as never);
-    this.emit({
+    }));
+    this.emit(partialEvent({
       type: 'message_update',
       assistantMessageEvent: { type: 'thinking_delta', delta: 'hmm' },
-    } as never);
+    }));
     this.emit({
       type: 'tool_execution_start',
       toolCallId: 'crew-call-1',
       toolName: 'read',
       args: { path: 'probe.txt' },
-    } as never);
+    });
     this.emit({
       type: 'tool_execution_end',
       toolCallId: 'crew-call-1',
       toolName: 'read',
       result: { content: [{ type: 'text', text: 'probe output' }] },
       isError: false,
-    } as never);
-    this.emit({ type: 'agent_end', messages: [], willRetry: false } as never);
-    this.emit({ type: 'agent_settled' } as never);
+    });
+    this.emit({ type: 'agent_end', messages: [], willRetry: false });
+    this.emit({ type: 'agent_settled', aborted: false });
   }
 
   readonly prompt = vi.fn(() =>
@@ -169,12 +152,12 @@ class ScriptedSession {
         // pi rejects an unqualified prompt while any run is active.
         if (this.isStreaming) throw new Error('Agent is already processing.');
         // A started run announces itself, exactly as pi does.
-        this.emit({ type: 'agent_start' } as never);
+        this.emit({ type: 'agent_start' });
         // Role-custom message_ends (and their persisted entries) land first, in
         // their own microtask, so the deferred id-readback chunk pushes before
         // agent_end closes the request stream.
         for (const custom of this.customs) {
-          this.emit({ type: 'message_end', message: custom.message } as never);
+          this.emit({ type: 'message_end', message: custom.message });
           this.appendEntry(custom.entry);
         }
         this.emit({
@@ -205,7 +188,7 @@ class ScriptedSession {
       .then(() => {
         this.emit({ type: 'agent_end', messages: [], willRetry: false });
         // The run settles only after its end event, again as pi does.
-        this.emit({ type: 'agent_settled' } as never);
+        this.emit({ type: 'agent_settled', aborted: false });
       }),
   );
   readonly abort = vi.fn(() => Promise.resolve());
@@ -228,11 +211,11 @@ describe('PiChat tool stream', () => {
   it('creates the next sidecar session at a newly selected project root', async () => {
     const roots: string[] = [];
     const sessions: ScriptedSession[] = [];
-    const chat = new PiChat({} as ModelCatalog, (root) => {
+    const chat = new PiChat(asModelCatalog({}), (root) => {
       roots.push(root);
       const session = new ScriptedSession();
       sessions.push(session);
-      return Promise.resolve(session as unknown as AgentSession);
+      return Promise.resolve(asSession(session));
     });
 
     for await (const chunk of chat.send('first', new AbortController().signal)) {
@@ -249,10 +232,10 @@ describe('PiChat tool stream', () => {
 
   it('starts a new chat by disposing the live session and building a fresh one', async () => {
     const sessions: ScriptedSession[] = [];
-    const chat = new PiChat({} as ModelCatalog, () => {
+    const chat = new PiChat(asModelCatalog({}), () => {
       const session = new ScriptedSession();
       sessions.push(session);
-      return Promise.resolve(session as unknown as AgentSession);
+      return Promise.resolve(asSession(session));
     });
 
     for await (const chunk of chat.send('first', new AbortController().signal)) void chunk;
@@ -267,12 +250,12 @@ describe('PiChat tool stream', () => {
     // Every path that needs a session — first turn, re-root, new chat, open —
     // builds it through the one construction site, asserted rather than trusted.
     const built: string[] = [];
-    const chat = new PiChat({} as ModelCatalog, (root) => {
+    const chat = new PiChat(asModelCatalog({}), (root) => {
       built.push(root);
-      return Promise.resolve(new ScriptedSession() as unknown as AgentSession);
+      return Promise.resolve(asSession(new ScriptedSession()));
       }, undefined, undefined, undefined, hermeticSources());
     vi.spyOn(SessionManager, 'open').mockReturnValue(
-      scriptedManager('/sessions/stored.jsonl', [], tmpdir()) as unknown as SessionManager,
+      asSessionManager(scriptedManager('/sessions/stored.jsonl', [], tmpdir())),
     );
 
     for await (const chunk of chat.send('first', new AbortController().signal)) void chunk;
@@ -292,11 +275,11 @@ describe('PiChat tool stream', () => {
 
   it('re-roots without throwing when the previous session never built', async () => {
     let attempt = 0;
-    const chat = new PiChat({} as ModelCatalog, () => {
+    const chat = new PiChat(asModelCatalog({}), () => {
       attempt += 1;
       return attempt === 1
         ? Promise.reject(new Error('provider unreachable'))
-        : Promise.resolve(new ScriptedSession() as unknown as AgentSession);
+        : Promise.resolve(asSession(new ScriptedSession()));
     });
 
     chat.prewarm();
@@ -305,8 +288,8 @@ describe('PiChat tool stream', () => {
 
   it('maps a scripted pi tool call and result and runs the turn to completion', async () => {
     const scripted = new ScriptedSession();
-    const chat = new PiChat({} as ModelCatalog, () =>
-      Promise.resolve(scripted as unknown as AgentSession),
+    const chat = new PiChat(asModelCatalog({}), () =>
+      Promise.resolve(asSession(scripted)),
     );
     const chunks: ChatChunk[] = [];
 
@@ -337,8 +320,8 @@ describe('PiChat tool stream', () => {
 
   it('hands composer images to pi as image content alongside the typed text', async () => {
     const scripted = new ScriptedSession();
-    const chat = new PiChat({} as ModelCatalog, () =>
-      Promise.resolve(scripted as unknown as AgentSession),
+    const chat = new PiChat(asModelCatalog({}), () =>
+      Promise.resolve(asSession(scripted)),
     );
 
     for await (const _chunk of chat.send('what is this?', new AbortController().signal, {
@@ -360,8 +343,8 @@ describe('PiChat tool stream', () => {
 
   it('dispatches a bare one-argument prompt when a turn carries no images', async () => {
     const scripted = new ScriptedSession();
-    const chat = new PiChat({} as ModelCatalog, () =>
-      Promise.resolve(scripted as unknown as AgentSession),
+    const chat = new PiChat(asModelCatalog({}), () =>
+      Promise.resolve(asSession(scripted)),
     );
 
     for await (const _chunk of chat.send('no pictures', new AbortController().signal, {
@@ -379,10 +362,10 @@ describe('PiChat tool stream', () => {
 describe('PiChat streaming teardown', () => {
   const chatWith = () => {
     const sessions: ScriptedSession[] = [];
-    const chat = new PiChat({} as ModelCatalog, () => {
+    const chat = new PiChat(asModelCatalog({}), () => {
       const session = new ScriptedSession();
       sessions.push(session);
-      return Promise.resolve(session as unknown as AgentSession);
+      return Promise.resolve(asSession(session));
     });
     return { chat, sessions };
   };
@@ -460,11 +443,11 @@ describe('PiChat streaming teardown', () => {
     const sessions: ScriptedSession[] = [];
     let vaultFails = true;
     const chat = new PiChat(
-      {} as ModelCatalog,
+      asModelCatalog({}),
       () => {
         const session = new ScriptedSession();
         sessions.push(session);
-        return Promise.resolve(session as unknown as AgentSession);
+        return Promise.resolve(asSession(session));
       },
       () => {
         if (vaultFails) {
@@ -490,7 +473,7 @@ describe('PiChat streaming teardown', () => {
 });
 
 describe('PiChat turn guard', () => {
-  const catalogWith = (resolve: ReturnType<typeof vi.fn>) => ({ resolve }) as unknown as ModelCatalog;
+  const catalogWith = (resolve: ReturnType<typeof vi.fn>) => asModelCatalog({ resolve });
 
   it('rejects a second client send while one is running, leaving the first turn untouched', async () => {
     // Park the first send inside its session build: its guard is held for the
@@ -524,7 +507,7 @@ describe('PiChat turn guard', () => {
     expect(second[Symbol.asyncIterator]()).toBeDefined();
     expect(releaseSession).toBeDefined();
 
-    releaseSession(session as unknown as AgentSession);
+    releaseSession(asSession(session));
     await drained;
 
     // The first turn completed normally. The rejected send's options were
@@ -546,7 +529,7 @@ describe('PiChat turn guard', () => {
     const decisions: unknown[] = [];
     session.prompt.mockImplementation(async () => {
       session.isStreaming = true;
-      session.emit({ type: 'agent_start' } as never);
+      session.emit({ type: 'agent_start' });
       for (const id of ['call-vault-1', 'call-vault-2']) {
         decisions.push(
           await session.agent.beforeToolCall!(
@@ -557,13 +540,13 @@ describe('PiChat turn guard', () => {
       }
       session.isStreaming = false;
       session.emit({ type: 'agent_end', messages: [], willRetry: false });
-      session.emit({ type: 'agent_settled' } as never);
+      session.emit({ type: 'agent_settled', aborted: false });
     });
     const resolve = vi.fn((provider: string, id: string) => Promise.resolve({ provider, id }));
     const channel = new SlotChannel('pi');
     const chat = new PiChat(
       catalogWith(resolve),
-      () => Promise.resolve(session as unknown as AgentSession),
+      () => Promise.resolve(asSession(session)),
       // A Vault guard that escalates every call through the slot's channel.
       () =>
         Promise.resolve({
@@ -627,10 +610,10 @@ describe('PiChat turn guard', () => {
   it('a pre-aborted send fails the guard without touching anything', async () => {
     let released = false;
     const chat = new PiChat(
-      {} as ModelCatalog,
+      asModelCatalog({}),
       () => new Promise<AgentSession>((resolve) => {
         released = true;
-        resolve(new ScriptedSession() as unknown as AgentSession);
+        resolve(asSession(new ScriptedSession()));
       }),
     );
     const controller = new AbortController();
@@ -647,10 +630,10 @@ describe('PiChat shared session observation', () => {
   const chatWith = () => {
     const sessions: ScriptedSession[] = [];
     // openChat reads the project-path index: fakes keep it off the owner's Leeboard.
-    const chat = new PiChat({} as ModelCatalog, () => {
+    const chat = new PiChat(asModelCatalog({}), () => {
       const session = new ScriptedSession();
       sessions.push(session);
-      return Promise.resolve(session as unknown as AgentSession);
+      return Promise.resolve(asSession(session));
     }, undefined, undefined, undefined, hermeticSources());
     return { chat, sessions };
   };
@@ -724,8 +707,8 @@ describe('PiChat shared session observation', () => {
     const { seen, stop } = collect(chat);
     const session = sessions[0]!;
 
-    session.emit({ type: 'agent_start' } as never);
-    session.emit({ type: 'agent_settled' } as never);
+    session.emit({ type: 'agent_start' });
+    session.emit({ type: 'agent_settled', aborted: false });
 
     await vi.waitFor(() =>
       expect(control(seen)).toEqual([
@@ -799,7 +782,7 @@ describe('PiChat shared session observation', () => {
       }),
     );
     session.isStreaming = true;
-    session.emit({ type: 'agent_start' } as never);
+    session.emit({ type: 'agent_start' });
 
     const drained = (async () => {
       for await (const chunk of chat.send('queued after trigger', new AbortController().signal)) {
@@ -810,7 +793,7 @@ describe('PiChat shared session observation', () => {
 
     // The run ends while the send is waiting: membership was captured at
     // start, so the external end still broadcasts.
-    session.emit({ type: 'agent_settled' } as never);
+    session.emit({ type: 'agent_settled', aborted: false });
     releaseRun();
     await drained;
 
@@ -827,7 +810,7 @@ describe('PiChat shared session observation', () => {
     const { chat } = chatWith();
     const { seen, stop } = collect(chat);
     vi.spyOn(SessionManager, 'open').mockReturnValue(
-      scriptedManager('/sessions/stored.jsonl', [], '/tmp') as unknown as SessionManager,
+      asSessionManager(scriptedManager('/sessions/stored.jsonl', [], '/tmp')),
     );
 
     await chat.newChat('cli-1');
@@ -865,9 +848,9 @@ describe('PiChat shared session observation', () => {
 
   it('transcript reads back the live session without building one', async () => {
     let built = 0;
-    const chat = new PiChat({} as ModelCatalog, () => {
+    const chat = new PiChat(asModelCatalog({}), () => {
       built += 1;
-      return Promise.resolve(new ScriptedSession() as unknown as AgentSession);
+      return Promise.resolve(asSession(new ScriptedSession()));
     });
 
     await expect(chat.transcript()).resolves.toEqual([]);
@@ -890,11 +873,11 @@ describe('PiChat send during an extension-triggered run', () => {
     const resolve = vi.fn(() => Promise.resolve({ provider: 'x', id: 'grok' }));
     const channel = new SlotChannel('pi');
     const chat = new PiChat(
-      { resolve } as unknown as ModelCatalog,
+      asModelCatalog({ resolve }),
       () => {
         const session = new ScriptedSession();
         sessions.push(session);
-        return Promise.resolve(session as unknown as AgentSession);
+        return Promise.resolve(asSession(session));
       },
       undefined,
       undefined,
@@ -1034,9 +1017,9 @@ describe('PiChat send during an extension-triggered run', () => {
 describe('PiChat session lifecycle host', () => {
   it('never constructs during liveSession/disposeLiveSession inspection and disposes exactly once', async () => {
     const built: string[] = [];
-    const chat = new PiChat({} as ModelCatalog, (root) => {
+    const chat = new PiChat(asModelCatalog({}), (root) => {
       built.push(root);
-      return Promise.resolve(new ScriptedSession() as unknown as AgentSession);
+      return Promise.resolve(asSession(new ScriptedSession()));
     });
 
     // Inspection must never build: cleanup may not create work.
@@ -1059,13 +1042,13 @@ describe('PiChat session lifecycle host', () => {
 
   it('disposes the previous host exactly once when opening a stored chat', async () => {
     const sessions: ScriptedSession[] = [];
-    const chat = new PiChat({} as ModelCatalog, () => {
+    const chat = new PiChat(asModelCatalog({}), () => {
       const session = new ScriptedSession();
       sessions.push(session);
-      return Promise.resolve(session as unknown as AgentSession);
+      return Promise.resolve(asSession(session));
       }, undefined, undefined, undefined, hermeticSources());
     vi.spyOn(SessionManager, 'open').mockReturnValue(
-      scriptedManager('/sessions/stored.jsonl', [], tmpdir()) as unknown as SessionManager,
+      asSessionManager(scriptedManager('/sessions/stored.jsonl', [], tmpdir())),
     );
 
     for await (const chunk of chat.send('first', new AbortController().signal)) void chunk;
@@ -1078,10 +1061,10 @@ describe('PiChat session lifecycle host', () => {
 
   it('disposes each previous host exactly once across re-root and new chat', async () => {
     const sessions: ScriptedSession[] = [];
-    const chat = new PiChat({} as ModelCatalog, () => {
+    const chat = new PiChat(asModelCatalog({}), () => {
       const session = new ScriptedSession();
       sessions.push(session);
-      return Promise.resolve(session as unknown as AgentSession);
+      return Promise.resolve(asSession(session));
     });
 
     for await (const chunk of chat.send('first', new AbortController().signal)) void chunk;
@@ -1122,8 +1105,8 @@ describe('PiChat tool-result details', () => {
           session.emit({ type: 'agent_end', messages: [], willRetry: false });
         }),
     );
-    const chat = new PiChat({} as ModelCatalog, () =>
-      Promise.resolve(session as unknown as AgentSession),
+    const chat = new PiChat(asModelCatalog({}), () =>
+      Promise.resolve(asSession(session)),
     );
 
     const chunks: ChatChunk[] = [];
@@ -1157,8 +1140,8 @@ describe('PiChat tool-result details', () => {
           session.emit({ type: 'agent_end', messages: [], willRetry: false });
         }),
     );
-    const chat = new PiChat({} as ModelCatalog, () =>
-      Promise.resolve(session as unknown as AgentSession),
+    const chat = new PiChat(asModelCatalog({}), () =>
+      Promise.resolve(asSession(session)),
     );
 
     const chunks: ChatChunk[] = [];
@@ -1176,8 +1159,8 @@ describe('PiChat tool-result details', () => {
 describe('PiChat custom message mapping', () => {
   it('maps a role-custom message_end once (never message_start) with the persisted entry id', async () => {
     const custom = scriptedCustom('entry-1', 1234);
-    const chat = new PiChat({} as ModelCatalog, () =>
-      Promise.resolve(new ScriptedSession(undefined, [custom]) as unknown as AgentSession),
+    const chat = new PiChat(asModelCatalog({}), () =>
+      Promise.resolve(asSession(new ScriptedSession(undefined, [custom]))),
     );
 
     const chunks: ChatChunk[] = [];
@@ -1202,8 +1185,8 @@ describe('PiChat custom message mapping', () => {
 
   it('preserves display:false custom messages on the wire', async () => {
     const custom = scriptedCustom('entry-hidden', 2345, { display: false });
-    const chat = new PiChat({} as ModelCatalog, () =>
-      Promise.resolve(new ScriptedSession(undefined, [custom]) as unknown as AgentSession),
+    const chat = new PiChat(asModelCatalog({}), () =>
+      Promise.resolve(asSession(new ScriptedSession(undefined, [custom]))),
     );
 
     const chunks: ChatChunk[] = [];
@@ -1219,20 +1202,20 @@ describe('PiChat custom message mapping', () => {
   it('skips the live chunk when no persisted entry matches — canonical readback recovers', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     // The event is emitted but no entry is appended — pi never persisted it.
-    const chat = new PiChat({} as ModelCatalog, () => {
+    const chat = new PiChat(asModelCatalog({}), () => {
       const session = new ScriptedSession();
       const custom = scriptedCustom('never-written', 3456);
       session.prompt.mockImplementation(() =>
         Promise.resolve()
           .then(() => {
-            session.emit({ type: 'message_end', message: custom.message } as never);
+            session.emit({ type: 'message_end', message: custom.message });
             return Promise.resolve();
           })
           .then(() => {
             session.emit({ type: 'agent_end', messages: [], willRetry: false });
           }),
       );
-      return Promise.resolve(session as unknown as AgentSession);
+      return Promise.resolve(asSession(session));
     });
 
     const chunks: ChatChunk[] = [];
@@ -1249,8 +1232,8 @@ describe('PiChat custom message mapping', () => {
 
   it('gives chat.send and the observation stream the same canonical id for the same event', async () => {
     const session = new ScriptedSession(undefined, [scriptedCustom('entry-1', 1111)]);
-    const chat = new PiChat({} as ModelCatalog, () =>
-      Promise.resolve(session as unknown as AgentSession),
+    const chat = new PiChat(asModelCatalog({}), () =>
+      Promise.resolve(asSession(session)),
     );
 
     const controller = new AbortController();
@@ -1277,7 +1260,7 @@ describe('PiChat custom message mapping', () => {
     session.prompt.mockImplementation(() =>
       Promise.resolve()
         .then(() => {
-          session.emit({ type: 'message_end', message: fresh.message } as never);
+          session.emit({ type: 'message_end', message: fresh.message });
           session.entries.push(fresh.entry);
           return Promise.resolve();
         })
@@ -1285,8 +1268,8 @@ describe('PiChat custom message mapping', () => {
           session.emit({ type: 'agent_end', messages: [], willRetry: false });
         }),
     );
-    const chat = new PiChat({} as ModelCatalog, () =>
-      Promise.resolve(session as unknown as AgentSession),
+    const chat = new PiChat(asModelCatalog({}), () =>
+      Promise.resolve(asSession(session)),
     );
 
     const chunks: ChatChunk[] = [];
@@ -1306,7 +1289,7 @@ describe('PiChat custom message mapping', () => {
     session.prompt.mockImplementation(() =>
       Promise.resolve()
         .then(() => {
-          session.emit({ type: 'message_end', message: fresh.message } as never);
+          session.emit({ type: 'message_end', message: fresh.message });
           session.appendEntry(fresh.entry);
           return Promise.resolve();
         })
@@ -1314,8 +1297,8 @@ describe('PiChat custom message mapping', () => {
           session.emit({ type: 'agent_end', messages: [], willRetry: false });
         }),
     );
-    const chat = new PiChat({} as ModelCatalog, () =>
-      Promise.resolve(session as unknown as AgentSession),
+    const chat = new PiChat(asModelCatalog({}), () =>
+      Promise.resolve(asSession(session)),
     );
     for await (const chunk of chat.send('ask', new AbortController().signal)) void chunk;
 
@@ -1339,7 +1322,7 @@ describe('PiChat custom message mapping', () => {
     session.prompt.mockImplementation(() =>
       Promise.resolve()
         .then(() => {
-          session.emit({ type: 'message_end', message: fresh.message } as never);
+          session.emit({ type: 'message_end', message: fresh.message });
           session.entries.push(fresh.entry);
           return Promise.resolve();
         })
@@ -1347,8 +1330,8 @@ describe('PiChat custom message mapping', () => {
           session.emit({ type: 'agent_end', messages: [], willRetry: false });
         }),
     );
-    const chat = new PiChat({} as ModelCatalog, () =>
-      Promise.resolve(session as unknown as AgentSession),
+    const chat = new PiChat(asModelCatalog({}), () =>
+      Promise.resolve(asSession(session)),
     );
 
     const controller = new AbortController();
@@ -1380,8 +1363,8 @@ describe('PiChat custom message mapping', () => {
     // A fresh session seeds from an empty history; the first live event's entry
     // is appended after arming and must still resolve.
     const custom = scriptedCustom('first-entry', 5555);
-    const chat = new PiChat({} as ModelCatalog, () =>
-      Promise.resolve(new ScriptedSession(undefined, [custom]) as unknown as AgentSession),
+    const chat = new PiChat(asModelCatalog({}), () =>
+      Promise.resolve(asSession(new ScriptedSession(undefined, [custom]))),
     );
 
     const chunks: ChatChunk[] = [];
@@ -1394,12 +1377,12 @@ describe('PiChat custom message mapping', () => {
 
   it('gives two distinct identical events distinct canonical entry ids', async () => {
     const sameMs = 9999;
-    const chat = new PiChat({} as ModelCatalog, () =>
+    const chat = new PiChat(asModelCatalog({}), () =>
       Promise.resolve(
-        new ScriptedSession(undefined, [
+        asSession(new ScriptedSession(undefined, [
           scriptedCustom('entry-a', sameMs),
           scriptedCustom('entry-b', sameMs),
-        ]) as unknown as AgentSession,
+        ])),
       ),
     );
 
@@ -1418,8 +1401,8 @@ describe('PiChat custom message mapping', () => {
 describe('PiChat observation stream', () => {
   it('yields persisted readback and live customs that arrive after the request stream closes', async () => {
     const session = new ScriptedSession(undefined, [scriptedCustom('during-turn', 1111)]);
-    const chat = new PiChat({} as ModelCatalog, () =>
-      Promise.resolve(session as unknown as AgentSession),
+    const chat = new PiChat(asModelCatalog({}), () =>
+      Promise.resolve(asSession(session)),
     );
 
     for await (const chunk of chat.send('ask', new AbortController().signal)) void chunk;
@@ -1444,8 +1427,8 @@ describe('PiChat observation stream', () => {
 
   it('stops delivering after abort and cleans up its subscription', async () => {
     const session = new ScriptedSession();
-    const chat = new PiChat({} as ModelCatalog, () =>
-      Promise.resolve(session as unknown as AgentSession),
+    const chat = new PiChat(asModelCatalog({}), () =>
+      Promise.resolve(asSession(session)),
     );
     for await (const chunk of chat.send('ask', new AbortController().signal)) void chunk;
 
@@ -1461,10 +1444,10 @@ describe('PiChat observation stream', () => {
 
   it('re-subscribes cleanly across a session swap and reconciles readback by id', async () => {
     const sessions: ScriptedSession[] = [];
-    const chat = new PiChat({} as ModelCatalog, () => {
+    const chat = new PiChat(asModelCatalog({}), () => {
       const session = new ScriptedSession();
       sessions.push(session);
-      return Promise.resolve(session as unknown as AgentSession);
+      return Promise.resolve(asSession(session));
     });
 
     for await (const chunk of chat.send('first', new AbortController().signal)) void chunk;
@@ -1489,15 +1472,15 @@ describe('PiChat branch-scoped transcript projection', () => {
   it('passes the live leaf id when projecting a reopened transcript', async () => {
     const session = new ScriptedSession();
     const getLeafId = vi.spyOn(session.sessionManager, 'getLeafId');
-    const chat = new PiChat({} as ModelCatalog, () =>
-      Promise.resolve(session as unknown as AgentSession),
+    const chat = new PiChat(asModelCatalog({}), () =>
+      Promise.resolve(asSession(session)),
       undefined,
       undefined,
       undefined,
       hermeticSources(),
     );
     vi.spyOn(SessionManager, 'open').mockReturnValue(
-      scriptedManager('/sessions/leaf.jsonl', [], tmpdir()) as unknown as SessionManager,
+      asSessionManager(scriptedManager('/sessions/leaf.jsonl', [], tmpdir())),
     );
 
     await chat.openChat('/sessions/leaf.jsonl');
@@ -1533,8 +1516,8 @@ describe('PiChat observation branch scoping', () => {
       details: { agentId: 'active', status: 'done' },
       timestamp: '2026-07-25T10:00:02.000Z',
     });
-    const chat = new PiChat({} as ModelCatalog, () =>
-      Promise.resolve(session as unknown as AgentSession),
+    const chat = new PiChat(asModelCatalog({}), () =>
+      Promise.resolve(asSession(session)),
     );
     for await (const chunk of chat.send('warm', new AbortController().signal)) void chunk;
 
@@ -1576,10 +1559,10 @@ describe('PiChat provider errors', () => {
 
     readonly prompt = vi.fn(() =>
       Promise.resolve().then(() => {
-        this.emit({
+        this.emit(partialEvent({
           type: 'message_end',
           message: { role: 'assistant', content: [], ...this.end },
-        } as never);
+        }));
         this.emit({ type: 'agent_end', messages: [], willRetry: false });
       }),
     );
@@ -1601,8 +1584,8 @@ describe('PiChat provider errors', () => {
   };
 
   const chatOver = (session: EndingSession): PiChat =>
-    new PiChat({} as ModelCatalog, () =>
-      Promise.resolve(session as unknown as AgentSession),
+    new PiChat(asModelCatalog({}), () =>
+      Promise.resolve(asSession(session)),
     );
 
   it('fails the turn with the provider’s own message when pi ends the assistant message in error', async () => {
@@ -1700,12 +1683,12 @@ describe('PiChat moved-folder history', () => {
     /** First open reads the header cwd; the reopen pass gets the override. */
     const openSpy = vi
       .spyOn(SessionManager, 'open')
-      .mockImplementation(((_path: string, _dir?: string, cwd?: string) =>
-        scriptedManager('/sessions/stored.jsonl', [], cwd ?? oldRoot)) as unknown as
-        typeof SessionManager.open);
-    const chat = new PiChat({} as ModelCatalog, (root) => {
+      .mockImplementation((_path: string, _dir?: string, cwd?: string) =>
+        asSessionManager(scriptedManager('/sessions/stored.jsonl', [], cwd ?? oldRoot)),
+      );
+    const chat = new PiChat(asModelCatalog({}), (root) => {
       roots.push(root);
-      return Promise.resolve(new ScriptedSession() as unknown as AgentSession);
+      return Promise.resolve(asSession(new ScriptedSession()));
     }, undefined, undefined, undefined, sourcesWith());
 
     await chat.openChat('/sessions/stored.jsonl');
@@ -1720,15 +1703,15 @@ describe('PiChat moved-folder history', () => {
 
   it('rejects folder_not_found for an unmappable dead cwd and keeps the live session', async () => {
     const sessions: ScriptedSession[] = [];
-    const chat = new PiChat({} as ModelCatalog, () => {
+    const chat = new PiChat(asModelCatalog({}), () => {
       const session = new ScriptedSession();
       sessions.push(session);
-      return Promise.resolve(session as unknown as AgentSession);
+      return Promise.resolve(asSession(session));
     }, undefined, undefined, undefined, sourcesWith({
       projectPaths: () => Promise.resolve([]),
     }));
     vi.spyOn(SessionManager, 'open').mockReturnValue(
-      scriptedManager('/sessions/gone.jsonl', [], '/no/such/folder/anywhere') as unknown as SessionManager,
+      asSessionManager(scriptedManager('/sessions/gone.jsonl', [], '/no/such/folder/anywhere')),
     );
 
     for await (const chunk of chat.send('first', new AbortController().signal)) void chunk;
@@ -1763,7 +1746,7 @@ describe('PiChat moved-folder history', () => {
               }),
             ])));
     const sources = sourcesWith();
-    const chat = new PiChat({} as ModelCatalog, undefined, undefined, undefined, undefined, sources);
+    const chat = new PiChat(asModelCatalog({}), undefined, undefined, undefined, undefined, sources);
 
     const rows = await chat.listChats(currentRoot);
 
@@ -1788,7 +1771,7 @@ describe('PiChat moved-folder history', () => {
           infoRow({ path: '/sessions/lost.jsonl', cwd: '/no/such/folder/anywhere', id: 'lost' }),
         ]),
     });
-    const chat = new PiChat({} as ModelCatalog, undefined, undefined, undefined, undefined, sources);
+    const chat = new PiChat(asModelCatalog({}), undefined, undefined, undefined, undefined, sources);
 
     const rows = await chat.listChats(null);
 
@@ -1845,7 +1828,7 @@ describe('PiChat slash commands (T2.4b)', () => {
     return chunks;
   };
   const over = (session: ScriptedSession): PiChat =>
-    new PiChat({} as ModelCatalog, () => Promise.resolve(session as unknown as AgentSession));
+    new PiChat(asModelCatalog({}), () => Promise.resolve(asSession(session)));
 
   it('ends the turn of an extension command pi handled without a run, and the next send works', async () => {
     const session = new ScriptedSession();
@@ -1873,10 +1856,10 @@ describe('PiChat slash commands (T2.4b)', () => {
 
     const turn = collect(chat.send('/kick', new AbortController().signal));
     await vi.waitFor(() => expect(session.prompt).toHaveBeenCalledWith('/kick'));
-    session.emit({ type: 'agent_start' } as never);
-    session.emit({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'kicked' } } as never);
+    session.emit({ type: 'agent_start' });
+    session.emit(partialEvent({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'kicked' } }));
     session.isStreaming = false;
-    session.emit({ type: 'agent_end', messages: [], willRetry: false } as never);
+    session.emit({ type: 'agent_end', messages: [], willRetry: false });
 
     expect(await turn).toEqual([
       { kind: 'text', delta: 'kicked' },

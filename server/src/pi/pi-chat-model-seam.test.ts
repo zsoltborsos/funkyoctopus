@@ -36,11 +36,10 @@ import {
   SessionManager,
   SettingsManager,
   createAgentSession,
-  type AgentSession,
   type AgentSessionEvent,
 } from '@earendil-works/pi-coding-agent';
 import { PiChat } from './pi-chat.ts';
-import type { ModelCatalog } from './model-catalog.ts';
+import { asSession, asSessionManager, asModelCatalog, scriptedManager } from '../test/scripted-pi-session.ts';
 import type { ChatChunk } from '../../../src/shared/transport/protocol.ts';
 
 const mockedCreateAgentSession = vi.mocked(createAgentSession);
@@ -53,21 +52,6 @@ function piDefaults(defaults: { provider?: string; model?: string }) {
     getDefaultProvider: () => defaults.provider,
     getDefaultModel: () => defaults.model,
   });
-}
-
-/** Just enough SessionManager for the construction/identity reads PiChat makes. */
-function scriptedManager() {
-  return {
-    getSessionFile: () => '/sessions/scripted.jsonl',
-    getSessionId: () => 'scripted',
-    getCwd: () => '/workspace',
-    getSessionName: () => undefined,
-    getHeader: () => ({ timestamp: '2026-07-25T10:00:00.000Z' }),
-    getEntries: () => [],
-    buildContextEntries: () => [],
-    getLeafId: () => 'leaf-1',
-    isPersisted: () => true,
-  };
 }
 
 class ScriptedSession {
@@ -98,11 +82,11 @@ class ScriptedSession {
 /** A catalog whose runtime echoes the requested provider/model back. */
 function fakeCatalog() {
   const getModel = vi.fn((provider: string, model: string) => ({ provider, id: model }));
-  const catalog = {
+  const catalog = asModelCatalog({
     getRuntime: () => Promise.resolve({ getModel }),
     resolve: () => Promise.resolve(undefined),
     list: () => Promise.resolve([]),
-  } as unknown as ModelCatalog;
+  });
   return { getModel, catalog };
 }
 
@@ -111,7 +95,7 @@ const benignGuard = () => Promise.resolve({ guard: () => Promise.resolve(undefin
 describe('PiChat explicit initial model seam', () => {
   beforeEach(() => {
     mockedCreateAgentSession.mockResolvedValue({
-      session: new ScriptedSession() as unknown as AgentSession,
+      session: asSession(new ScriptedSession()),
     } as never);
   });
 
@@ -140,7 +124,7 @@ describe('PiChat explicit initial model seam', () => {
 
   it("builds the session on pi's default provider/model when no initial model is given", async () => {
     vi.spyOn(SessionManager, 'continueRecent').mockReturnValue(
-      scriptedManager() as unknown as SessionManager,
+      asSessionManager(scriptedManager()),
     );
     piDefaults({ provider: 'pi-provider', model: 'pi-model' });
     const { getModel, catalog } = fakeCatalog();
@@ -193,7 +177,7 @@ describe('PiChat explicit initial model seam', () => {
 describe('PiChat structural ToolGuard surface', () => {
   beforeEach(() => {
     mockedCreateAgentSession.mockResolvedValue({
-      session: new ScriptedSession() as unknown as AgentSession,
+      session: asSession(new ScriptedSession()),
     } as never);
   });
 
@@ -206,7 +190,7 @@ describe('PiChat structural ToolGuard surface', () => {
     mockedCreateAgentSession.mockImplementation(() => {
       const session = new ScriptedSession();
       sessions.push(session);
-      return Promise.resolve({ session: session as unknown as AgentSession } as never);
+      return Promise.resolve({ session: asSession(session) } as never);
     });
     const guard = vi.fn(() => Promise.resolve({ block: true as const, reason: 'canary denies all tool calls' }));
     const { catalog } = fakeCatalog();
@@ -234,7 +218,7 @@ describe('PiChat structural ToolGuard surface', () => {
 describe('PiChat send — abort before the prompt is dispatched', () => {
   beforeEach(() => {
     mockedCreateAgentSession.mockResolvedValue({
-      session: new ScriptedSession() as unknown as AgentSession,
+      session: asSession(new ScriptedSession()),
     } as never);
   });
 
@@ -269,7 +253,7 @@ describe('PiChat send — abort before the prompt is dispatched', () => {
         new Promise((resolve) => {
           const session = new ScriptedSession();
           sessions.push(session);
-          release = () => resolve({ session: session as unknown as AgentSession } as never);
+          release = () => resolve({ session: asSession(session) } as never);
         }),
     );
     const { catalog } = fakeCatalog();
@@ -305,10 +289,10 @@ describe('PiChat send — abort before the prompt is dispatched', () => {
     mockedCreateAgentSession.mockImplementation(() => {
       const session = new ScriptedSession();
       sessions.push(session);
-      return Promise.resolve({ session: session as unknown as AgentSession } as never);
+      return Promise.resolve({ session: asSession(session) } as never);
     });
     let release: (() => void) | undefined;
-    const catalog = {
+    const catalog = asModelCatalog({
       getRuntime: () =>
         Promise.resolve({
           getModel: vi.fn((provider: string, model: string) => ({ provider, id: model })),
@@ -318,7 +302,7 @@ describe('PiChat send — abort before the prompt is dispatched', () => {
           release = () => resolve(undefined);
         }),
       list: () => Promise.resolve([]),
-    } as unknown as ModelCatalog;
+    });
     const chat = new PiChat(
       catalog,
       undefined,

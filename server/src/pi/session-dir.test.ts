@@ -34,26 +34,11 @@ import {
 import type { Mock } from 'vitest';
 import type { ChatChunk } from '../../../src/shared/transport/protocol.ts';
 import { VaultGuard } from '../security/vault.ts';
-import type { ModelCatalog } from './model-catalog.ts';
+import { asSession, asSessionManager, asModelCatalog, scriptedManager } from '../test/scripted-pi-session.ts';
 import { PiChat } from './pi-chat.ts';
 
 const mockedCreateAgentSession = vi.mocked(createAgentSession);
 const mockedSettingsCreate = (SettingsManager as unknown as { create: Mock }).create;
-
-/** Just enough SessionManager for the construction/identity reads PiChat makes. */
-function scriptedManager(file = '/sessions/scripted.jsonl', cwd = '/workspace') {
-  return {
-    getSessionFile: () => file,
-    getSessionId: () => 'scripted',
-    getCwd: () => cwd,
-    getSessionName: () => undefined,
-    getHeader: () => ({ timestamp: '2026-07-25T10:00:00.000Z' }),
-    getEntries: () => [],
-    buildContextEntries: () => [],
-    getLeafId: () => 'leaf-1',
-    isPersisted: () => true,
-  };
-}
 
 class ScriptedSession {
   readonly isStreaming = false;
@@ -80,16 +65,16 @@ class ScriptedSession {
 }
 
 const model = { provider: 'opencode-go', id: 'deepseek-v4-flash' };
-const catalog = {
+const catalog = asModelCatalog({
   getRuntime: () => Promise.resolve({ getModel: () => model }),
   resolve: () => Promise.resolve(model),
-} as unknown as ModelCatalog;
+});
 
-const scriptedFactory = () => Promise.resolve(new ScriptedSession() as unknown as AgentSession);
+const scriptedFactory = () => Promise.resolve(asSession(new ScriptedSession()));
 
 beforeEach(() => {
   mockedCreateAgentSession.mockResolvedValue({
-    session: new ScriptedSession() as unknown as AgentSession,
+    session: asSession(new ScriptedSession()),
   } as never);
 });
 
@@ -103,14 +88,14 @@ describe('PiChat isolated session directory', () => {
     const sessionDir = '/tmp/iso-sessions';
     const continueSpy = vi
       .spyOn(SessionManager, 'continueRecent')
-      .mockReturnValue(scriptedManager('/sessions/continued.jsonl') as unknown as SessionManager);
+      .mockReturnValue(asSessionManager(scriptedManager('/sessions/continued.jsonl')));
     const createSpy = vi
       .spyOn(SessionManager, 'create')
-      .mockReturnValue(scriptedManager('/sessions/created.jsonl') as unknown as SessionManager);
+      .mockReturnValue(asSessionManager(scriptedManager('/sessions/created.jsonl')));
     const openSpy = vi
       .spyOn(SessionManager, 'open')
       .mockReturnValue(
-        scriptedManager('/sessions/opened.jsonl', tmpdir()) as unknown as SessionManager,
+        asSessionManager(scriptedManager('/sessions/opened.jsonl', [], tmpdir())),
       );
     const sources = {
       projectPaths: () => Promise.resolve([]),
@@ -162,7 +147,7 @@ describe('PiChat isolated session directory', () => {
   it('keeps the default pi session store when no session directory is given', async () => {
     const continueSpy = vi
       .spyOn(SessionManager, 'continueRecent')
-      .mockReturnValue(scriptedManager('/sessions/default.jsonl') as unknown as SessionManager);
+      .mockReturnValue(asSessionManager(scriptedManager('/sessions/default.jsonl')));
     vi.spyOn(VaultGuard, 'create').mockResolvedValue({
       guard: () => Promise.resolve(undefined),
     } as never);
@@ -176,7 +161,7 @@ describe('PiChat isolated session directory', () => {
   it('exposes the live session for inspection and teardown', async () => {
     const session = new ScriptedSession();
     const chat = new PiChat(catalog, () =>
-      Promise.resolve(session as unknown as AgentSession),
+      Promise.resolve(asSession(session)),
     );
 
     for await (const chunk of chat.send('first', new AbortController().signal)) void chunk;
@@ -187,7 +172,7 @@ describe('PiChat isolated session directory', () => {
 
   it('peeks without constructing: a liveSession before any turn never builds a session', async () => {
     const factory = vi.fn(() =>
-      Promise.resolve(new ScriptedSession() as unknown as AgentSession),
+      Promise.resolve(asSession(new ScriptedSession())),
     );
     const chat = new PiChat(catalog, factory);
 

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { asSession } from '../test/scripted-pi-session.ts';
 import {
   AgentSessionRuntime,
   type AgentSession,
@@ -21,8 +22,6 @@ class FakeSession {
     emit: vi.fn((_event: { type?: string; reason?: string }) => Promise.resolve(undefined)),
   };
 }
-
-const asSession = (fake: FakeSession): AgentSession => fake as unknown as AgentSession;
 
 function stubServices(): AgentSessionServices {
   return {
