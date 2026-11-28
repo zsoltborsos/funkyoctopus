@@ -115,7 +115,10 @@ class ScriptedSession {
    * looks like on the session. Synchronous; emits the same event kinds as a
    * client turn, so the shared mapping path is exercised end to end.
    */
-  runTriggered(): void {
+  runTriggered(
+    outcomes: Array<{ stopReason: 'error' | 'stop' | 'aborted'; errorMessage?: string }> = [],
+    settle = true,
+  ): void {
     this.emit({ type: 'agent_start' });
     this.emit(partialEvent({
       type: 'message_update',
@@ -142,8 +145,14 @@ class ScriptedSession {
       result: { content: [{ type: 'text', text: 'probe output' }] },
       isError: false,
     });
+    for (const outcome of outcomes) {
+      this.emit(partialEvent({
+        type: 'message_end',
+        message: { role: 'assistant', ...outcome },
+      }));
+    }
     this.emit({ type: 'agent_end', messages: [], willRetry: false });
-    this.emit({ type: 'agent_settled', aborted: false });
+    if (settle) this.emit({ type: 'agent_settled', aborted: false });
   }
 
   readonly prompt = vi.fn(() =>
@@ -762,6 +771,89 @@ describe('PiChat shared session observation', () => {
     await vi.waitFor(() => expect(second.seen).toEqual(expected));
     first.stop();
     second.stop();
+  });
+
+  it('reports a provider error in a triggered run as a failed turn', async () => {
+    const { chat, sessions } = chatWith();
+    for await (const chunk of chat.send('warm', new AbortController().signal)) void chunk;
+    const { seen, stop } = collect(chat);
+    const session = sessions[0]!;
+
+    session.runTriggered([
+      { stopReason: 'error', errorMessage: '  Rate limit exceeded; stack=Error: provider\n at request()' },
+    ], false);
+    const earlier: ChatChunk[] = [
+      { kind: 'turn-started', origin: 'agent' },
+      { kind: 'agent-chunk', origin: 'agent', chunk: { kind: 'text', delta: 'report: ' } },
+      { kind: 'agent-chunk', origin: 'agent', chunk: { kind: 'text', delta: 'done' } },
+      { kind: 'agent-chunk', origin: 'agent', chunk: { kind: 'thinking', delta: 'hmm' } },
+      {
+        kind: 'agent-chunk',
+        origin: 'agent',
+        chunk: {
+          kind: 'tool-call', callId: 'crew-call-1', tool: 'read',
+          summary: 'read: probe.txt', args: { path: 'probe.txt' },
+        },
+      },
+      {
+        kind: 'agent-chunk', origin: 'agent',
+        chunk: { kind: 'tool-result', callId: 'crew-call-1', ok: true, output: 'probe output' },
+      },
+      {
+        kind: 'agent-chunk', origin: 'agent',
+        chunk: { kind: 'usage', tokens: 1234, contextWindow: 200_000, percent: 0.617 },
+      },
+    ];
+    await vi.waitFor(() => expect(seen).toEqual(earlier));
+    expect(seen.some((chunk) => chunk.kind === 'turn-ended')).toBe(false);
+
+    session.emit({ type: 'agent_settled', aborted: false });
+    await vi.waitFor(() => expect(seen).toEqual([
+      ...earlier,
+      { kind: 'turn-ended', origin: 'agent', error: 'Rate limit exceeded' },
+    ]));
+    stop();
+  });
+
+  it('does not report an error for a triggered run whose retry succeeded', async () => {
+    const { chat, sessions } = chatWith();
+    for await (const chunk of chat.send('warm', new AbortController().signal)) void chunk;
+    const { seen, stop } = collect(chat);
+    sessions[0]!.runTriggered([
+      { stopReason: 'error', errorMessage: 'temporary outage' },
+      { stopReason: 'stop' },
+    ]);
+    await vi.waitFor(() => expect(seen.at(-1)).toStrictEqual({ kind: 'turn-ended', origin: 'agent' }));
+    expect(seen.at(-1)).not.toHaveProperty('error');
+    stop();
+  });
+
+  it('does not report an error for an aborted triggered run', async () => {
+    const { chat, sessions } = chatWith();
+    for await (const chunk of chat.send('warm', new AbortController().signal)) void chunk;
+    const { seen, stop } = collect(chat);
+    sessions[0]!.runTriggered([{ stopReason: 'aborted', errorMessage: 'aborted by owner' }]);
+    await vi.waitFor(() => expect(seen.at(-1)).toStrictEqual({ kind: 'turn-ended', origin: 'agent' }));
+    expect(seen.at(-1)).not.toHaveProperty('error');
+    stop();
+  });
+
+  it('does not carry a triggered provider error into the next run', async () => {
+    const { chat, sessions } = chatWith();
+    for await (const chunk of chat.send('warm', new AbortController().signal)) void chunk;
+    const { seen, stop } = collect(chat);
+    sessions[0]!.runTriggered([{ stopReason: 'error', errorMessage: 'first run failed' }]);
+    await vi.waitFor(() => expect(seen.at(-1)).toEqual({
+      kind: 'turn-ended', origin: 'agent', error: 'first run failed',
+    }));
+    sessions[0]!.runTriggered();
+    await vi.waitFor(() => expect(control(seen)).toEqual([
+      { kind: 'turn-started', origin: 'agent' },
+      { kind: 'turn-ended', origin: 'agent', error: 'first run failed' },
+      { kind: 'turn-started', origin: 'agent' },
+      { kind: 'turn-ended', origin: 'agent' },
+    ]));
+    stop();
   });
 
   it('an external run still reports its end when a client send began waiting mid-run', async () => {

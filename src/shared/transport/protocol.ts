@@ -446,8 +446,13 @@ export type ChatChunk =
    * (`origin: 'agent'`). Subscribers show the shared session as busy.
    */
   | { kind: 'turn-started'; origin: string | null }
-  /** Matching end of a `turn-started`; subscribers may reload the transcript. */
-  | { kind: 'turn-ended'; origin: string | null }
+  /**
+   * Matching end of a `turn-started`; subscribers may reload the transcript.
+   * `error` carries the provider's message only when an `origin: 'agent'` run
+   * finished in a provider error. Client turns report failure on their own
+   * request stream instead.
+   */
+  | { kind: 'turn-ended'; origin: string | null; error?: string }
   /**
    * Observation-stream only: one piece of a turn pi-crew triggered itself
    * (`origin` is always `'agent'`), streamed live between that run's

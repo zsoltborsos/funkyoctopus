@@ -704,6 +704,7 @@ export class PiChat {
     // Create the reconciliation state exactly once, seeded from the persisted
     // history, before any live event listener can observe a new event.
     this.customIdState(session);
+    let error: string | undefined;
     session.subscribe((event) => {
       this.mapCustomMessage(session, event, (chunk) => this.channel.broadcast(chunk));
       // Turn lifecycle for runs nobody's `chat.send` started: pi-crew
@@ -712,11 +713,17 @@ export class PiChat {
       // while the run is going) and the end matches on that, not on the
       // current flag.
       if (event.type === 'agent_start') {
+        error = undefined;
         if (!this.channel.turnInFlight) {
           this.triggeredRuns.add(session);
           this.channel.broadcast({ kind: 'turn-started', origin: 'agent' });
         }
       } else if (this.triggeredRuns.has(session)) {
+        if (event.type === 'message_end' && event.message.role === 'assistant') {
+          error = event.message.stopReason === 'error'
+            ? providerErrorText(event.message.errorMessage)
+            : undefined;
+        }
         // While the triggered run is open, its output streams live to
         // observers, wrapped so it can never be confused with a client send's
         // own request stream. Custom messages keep broadcasting on their own
@@ -724,7 +731,9 @@ export class PiChat {
         // follows it.
         if (event.type === 'agent_settled') {
           this.triggeredRuns.delete(session);
-          this.channel.broadcast({ kind: 'turn-ended', origin: 'agent' });
+          this.channel.broadcast(error !== undefined
+            ? { kind: 'turn-ended', origin: 'agent', error }
+            : { kind: 'turn-ended', origin: 'agent' });
         } else {
           const mapped = turnChunk(session, event);
           if (mapped) {
