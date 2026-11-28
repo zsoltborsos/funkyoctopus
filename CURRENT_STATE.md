@@ -232,8 +232,8 @@ Nothing above is stubbed; every control reaches the sidecar.
 
 ## Runtime baseline
 
-- Embedded pi **1.6.0**, exact-pinned (promoted with `npm run promote:pi`,
-  2026-11-22). Claude Agent SDK **0.3.332**, exact-pinned, paired with Claude
+- Embedded pi **1.7.0**, exact-pinned (promoted with `npm run promote:pi`,
+  2026-11-28). Claude Agent SDK **0.3.332**, exact-pinned, paired with Claude
   Code CLI 2.1.332 (live Claude Code runtime test passed 2026-11-25).
 - TypeScript 6.0.3 (typescript-eslint 8.74.0 supports `<6.1.0` only; TypeScript 7 waits for it); Vite 8,
   Vitest 5, ESLint 10.
@@ -267,8 +267,8 @@ Nothing above is stubbed; every control reaches the sidecar.
 - `npm run verify:tools` (`tools/pi-upkeep`, its own tsc + ESLint + Vitest):
   427 passed in 11 files.
 - `npm run test:runtime` (opt-in, needs model credentials): real embedded pi
-  and real model turns, the live canary for a pi bump; 22/22 at the pi 1.6.0
-  promotion (2026-11-22).
+  and real model turns, the live canary for a pi bump; 22/22 at the pi 1.7.0
+  promotion (2026-11-28).
 - `verify` is hermetic: no test starts a sidecar, model, CLI or updater, or
   touches the real `~/.pi`, `~/.helmraiser` or `~/.leeboard`. The one
   deliberate outside read: `pi-contract.test.ts` reads the global pi-crew
