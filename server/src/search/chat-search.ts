@@ -1,9 +1,8 @@
-import { readdir, stat } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { ChatSearchHit, ChatSearchResult, ChatSessionInfo } from '../../../src/shared/transport/protocol.ts';
 import { toSessionInfo, type ClaudeSessionStore, type StoredSession } from '../claude-code/sessions.ts';
-import { remapGlobalRow } from '../pi/pi-chat.ts';
+import { piSessionFiles } from '../pi/session-files.ts';
 import { toTitle } from '../pi/session-transcript.ts';
+import { remapGlobalRow } from '../projects/remap.ts';
 import type { ProjectPaths } from '../projects/registry.ts';
 import { messageOf } from '../util/errors.ts';
 import { recordOf } from '../util/records.ts';
@@ -67,37 +66,6 @@ async function forEachLimited<T>(items: T[], limit: number, fn: (item: T) => Pro
     while (next < items.length) await fn(items[next++] as T);
   };
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-}
-
-/** A pi session file as the walk finds it: `stamp` changes whenever its mtime or size does. */
-interface PiFile {
-  path: string;
-  modified: Date;
-  stamp: string;
-}
-
-/** Every `.jsonl` under every per-cwd directory of the session root. */
-async function piFiles(sessionRoot: string): Promise<PiFile[]> {
-  const dirs = await readdir(sessionRoot, { withFileTypes: true }).catch(() => []);
-  const found: PiFile[] = [];
-  await Promise.all(
-    dirs
-      .filter((entry) => entry.isDirectory())
-      .map(async (entry) => {
-        const dir = join(sessionRoot, entry.name);
-        const files = await readdir(dir).catch(() => []);
-        await Promise.all(
-          files
-            .filter((file) => file.endsWith('.jsonl'))
-            .map(async (file) => {
-              const path = join(dir, file);
-              const stats = await stat(path).catch(() => null);
-              if (stats) found.push({ path, modified: stats.mtime, stamp: `${stats.mtimeMs}:${stats.size}` });
-            }),
-        );
-      }),
-  );
-  return found;
 }
 
 /**
@@ -197,7 +165,7 @@ export class ChatSearch {
   }
 
   private async refreshPi(): Promise<void> {
-    const files = await piFiles(this.deps.sessionRoot);
+    const files = await piSessionFiles(this.deps.sessionRoot);
     const present = new Set(files.map((file) => file.path));
     for (const path of this.pi.keys()) if (!present.has(path)) this.pi.delete(path);
     const now = (this.deps.now ?? Date.now)();

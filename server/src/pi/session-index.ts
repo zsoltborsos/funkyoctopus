@@ -20,15 +20,13 @@
  * it in, and the global path leaves it out rather than guessing.
  */
 
-import { readdir, stat, open } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { open } from 'node:fs/promises';
 import { join } from 'node:path';
+import { getAgentDir } from '@earendil-works/pi-coding-agent';
 import type { ChatSessionInfo } from '../../../src/shared/transport/protocol.ts';
 import { recordOf } from '../util/records.ts';
+import { piSessionFiles, type PiSessionFile } from './session-files.ts';
 import { toTitle } from './session-transcript.ts';
-
-/** pi's default store. Matches `SessionManager`'s own default layout. */
-const SESSION_ROOT = join(homedir(), '.pi', 'agent', 'sessions');
 
 /** Newest sessions worth offering in a dropdown. Beyond this, use search. */
 const DEFAULT_LIMIT = 40;
@@ -40,37 +38,11 @@ const DEFAULT_LIMIT = 40;
  */
 const HEAD_BYTES = 128 * 1024;
 
-interface Candidate {
-  path: string;
-  modified: Date;
-}
-
-/** Every `.jsonl` under every per-cwd session directory, with its mtime. */
-async function candidates(sessionRoot: string): Promise<Candidate[]> {
-  const dirs = await readdir(sessionRoot, { withFileTypes: true }).catch(() => []);
-  const found: Candidate[] = [];
-  await Promise.all(
-    dirs
-      .filter((entry) => entry.isDirectory())
-      .map(async (entry) => {
-        const dir = join(sessionRoot, entry.name);
-        const files = await readdir(dir).catch(() => []);
-        await Promise.all(
-          files
-            .filter((file) => file.endsWith('.jsonl'))
-            .map(async (file) => {
-              const path = join(dir, file);
-              const stats = await stat(path).catch(() => null);
-              if (stats) found.push({ path, modified: stats.mtime });
-            }),
-        );
-      }),
-  );
-  return found;
-}
+/** The part of a session file its mtime and path are all the head reader needs. */
+type SessionFileHead = Pick<PiSessionFile, 'path' | 'modified'>;
 
 /** Parse the head of one session file into a history row. */
-async function readHead(candidate: Candidate): Promise<ChatSessionInfo | null> {
+async function readHead(candidate: SessionFileHead): Promise<ChatSessionInfo | null> {
   const handle = await open(candidate.path, 'r').catch(() => null);
   if (!handle) return null;
   let text: string;
@@ -87,6 +59,7 @@ async function readHead(candidate: Candidate): Promise<ChatSessionInfo | null> {
   // A truncated final line is expected — we stopped mid-file on purpose.
   const lines = text.split('\n');
   let header: Record<string, unknown> | null = null;
+  let name: string | undefined;
   let firstMessage = '';
 
   for (const line of lines) {
@@ -103,6 +76,11 @@ async function readHead(candidate: Candidate): Promise<ChatSessionInfo | null> {
       header = entry;
       continue;
     }
+    // The latest name stands, and an empty one clears it.
+    if (entry.type === 'session_info') {
+      name = (typeof entry.name === 'string' ? entry.name.trim() : '') || undefined;
+      continue;
+    }
     if (firstMessage || entry.type !== 'message') continue;
     const message = recordOf(entry.message);
     if (message?.role !== 'user') continue;
@@ -117,7 +95,7 @@ async function readHead(candidate: Candidate): Promise<ChatSessionInfo | null> {
     engine: 'pi',
     id: header.id,
     cwd: typeof header.cwd === 'string' ? header.cwd : '',
-    title: toTitle(firstMessage),
+    title: toTitle(name ?? firstMessage),
     created,
     modified: candidate.modified.toISOString(),
   };
@@ -147,9 +125,11 @@ export async function sessionIdFromHeader(path: string): Promise<string | null> 
 /** The most recently touched sessions across every root, newest first. */
 export async function listRecentSessions(
   limit = DEFAULT_LIMIT,
-  sessionRoot = SESSION_ROOT,
+  // Resolved per call: pi documents that the agent dir must never be cached at
+  // module load, and `PI_CODING_AGENT_DIR` can relocate the store.
+  sessionRoot = join(getAgentDir(), 'sessions'),
 ): Promise<ChatSessionInfo[]> {
-  const all = await candidates(sessionRoot);
+  const all = await piSessionFiles(sessionRoot);
   all.sort((a, b) => b.modified.getTime() - a.modified.getTime());
   const rows = await Promise.all(all.slice(0, limit).map(readHead));
   return rows.filter((row): row is ChatSessionInfo => row !== null);

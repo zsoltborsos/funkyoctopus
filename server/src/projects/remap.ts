@@ -1,4 +1,5 @@
 import { stat } from 'node:fs/promises';
+import type { ChatSessionInfo } from '../../../src/shared/transport/protocol.ts';
 import type { ProjectPaths } from './registry.ts';
 
 /** Predicate for "this path exists and is a directory". Injectable for tests. */
@@ -59,4 +60,33 @@ export async function remapCwd(
     }
   }
   return null;
+}
+
+/**
+ * One global-history row remapped against the index: a vanished cwd that the
+ * registry can still place moves to its current location and reports where it
+ * came from; one that cannot be placed is flagged gone. Existing cwds pass
+ * through untouched.
+ */
+export async function remapGlobalRow(row: ChatSessionInfo, index: ProjectPaths[]): Promise<ChatSessionInfo> {
+  const mapped = await remapCwd(row.cwd, index);
+  if (!mapped) return { ...row, folderGone: true };
+  if (mapped.movedFrom === undefined) return row;
+  return { ...row, cwd: mapped.cwd, movedFrom: row.cwd };
+}
+
+/**
+ * One historical row listed under a project's old paths, projected onto the
+ * project's current tree. Remap can only miss here for a vanished registered
+ * root, whose best remaining root is the project's current one.
+ */
+export async function remapHistoryRow(
+  row: ChatSessionInfo,
+  project: ProjectPaths,
+): Promise<ChatSessionInfo> {
+  const mapped = await remapCwd(row.cwd, [project]);
+  if (!mapped || mapped.movedFrom === undefined) {
+    return mapped ? row : { ...row, cwd: project.path, movedFrom: row.cwd };
+  }
+  return { ...row, cwd: mapped.cwd, movedFrom: row.cwd };
 }

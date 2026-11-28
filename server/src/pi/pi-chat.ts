@@ -33,7 +33,7 @@ import type {
 import { piCommands } from './commands.ts';
 import { resolvePiModel } from './default-model.ts';
 import { projectPathIndex, type ProjectPaths } from '../projects/registry.ts';
-import { remapCwd } from '../projects/remap.ts';
+import { remapCwd, remapGlobalRow, remapHistoryRow } from '../projects/remap.ts';
 import {
   FOLDER_NOT_FOUND,
   TURN_IN_PROGRESS,
@@ -60,35 +60,6 @@ import {
 export interface PiChatHistorySources {
   projectPaths: () => Promise<ProjectPaths[]>;
   recentSessions: () => Promise<ChatSessionInfo[]>;
-}
-
-/**
- * One global-history row remapped against the index: a vanished cwd that the
- * registry can still place moves to its current location and reports where it
- * came from; one that cannot be placed is flagged gone. Existing cwds pass
- * through untouched.
- */
-export async function remapGlobalRow(row: ChatSessionInfo, index: ProjectPaths[]): Promise<ChatSessionInfo> {
-  const mapped = await remapCwd(row.cwd, index);
-  if (!mapped) return { ...row, folderGone: true };
-  if (mapped.movedFrom === undefined) return row;
-  return { ...row, cwd: mapped.cwd, movedFrom: row.cwd };
-}
-
-/**
- * One historical row listed under a project's old paths, projected onto the
- * project's current tree. Remap can only miss here for a vanished registered
- * root, whose best remaining root is the project's current one.
- */
-async function remapHistoryRow(
-  row: ChatSessionInfo,
-  project: ProjectPaths,
-): Promise<ChatSessionInfo> {
-  const mapped = await remapCwd(row.cwd, [project]);
-  if (!mapped || mapped.movedFrom === undefined) {
-    return mapped ? row : { ...row, cwd: project.path, movedFrom: row.cwd };
-  }
-  return { ...row, cwd: mapped.cwd, movedFrom: row.cwd };
 }
 
 /** Production wiring for {@link PiChatHistorySources}; tests pass their own. */

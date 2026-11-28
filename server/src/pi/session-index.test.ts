@@ -13,7 +13,7 @@ async function createRoot(): Promise<string> {
   return root;
 }
 
-function sessionJsonl(id: string, message = `message ${id}`): string {
+function sessionJsonl(id: string, message = `message ${id}`, extra: string[] = []): string {
   return [
     JSON.stringify({
       type: 'session',
@@ -28,6 +28,7 @@ function sessionJsonl(id: string, message = `message ${id}`): string {
       timestamp: '2026-08-08T12:00:01.000Z',
       message: { role: 'user', content: message },
     }),
+    ...extra,
     '',
   ].join('\n');
 }
@@ -112,5 +113,62 @@ describe('global session index', () => {
 
     expect(row).toBeDefined();
     expect(row).not.toHaveProperty('messageCount');
+  });
+
+  it('lists sessions from the agent dir the environment names', async () => {
+    const agentDir = await mkdtemp(join(tmpdir(), 'funkyoctopus-agent-dir-'));
+    roots.push(agentDir);
+    const project = join(agentDir, 'sessions', 'project');
+    await mkdir(project, { recursive: true });
+    const path = join(project, `env-session.jsonl`);
+    await writeFile(path, sessionJsonl('env-session'));
+
+    const previous = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+    try {
+      await expect(listRecentSessions()).resolves.toEqual([
+        expect.objectContaining({ id: 'env-session', path, title: 'message env-session' }),
+      ]);
+    } finally {
+      if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = previous;
+    }
+  });
+
+  it('titles a named session with its name', async () => {
+    const root = await createRoot();
+    await writeFile(
+      join(root, 'project', 'named.jsonl'),
+      sessionJsonl('named', 'the first message', [JSON.stringify({ type: 'session_info', name: '  Renamed chat  ' })]),
+    );
+
+    await expect(listRecentSessions(40, root)).resolves.toEqual([
+      expect.objectContaining({ id: 'named', title: 'Renamed chat' }),
+    ]);
+  });
+
+  it('uses the latest name and falls back to the first message when it is cleared', async () => {
+    const root = await createRoot();
+    await writeFile(
+      join(root, 'project', 'renamed-twice.jsonl'),
+      sessionJsonl('renamed-twice', 'message renamed-twice', [
+        JSON.stringify({ type: 'session_info', name: 'first name' }),
+        JSON.stringify({ type: 'session_info', name: 'second name' }),
+      ]),
+    );
+    await writeFile(
+      join(root, 'project', 'cleared.jsonl'),
+      sessionJsonl('cleared', 'message cleared', [
+        JSON.stringify({ type: 'session_info', name: 'temporary name' }),
+        JSON.stringify({ type: 'session_info', name: '   ' }),
+      ]),
+    );
+
+    const rows = await listRecentSessions(40, root);
+
+    expect(Object.fromEntries(rows.map((row) => [row.id, row.title]))).toEqual({
+      'renamed-twice': 'second name',
+      cleared: 'message cleared',
+    });
   });
 });

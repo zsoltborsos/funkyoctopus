@@ -14,7 +14,7 @@
  *   3. custom_message entry shape — server/src/pi/custom-message.ts (reopen path)
  *   4. (retired 2026-10-19 with the transcript provenance stamp, T3 L1)
  *   5. session file layout        — server/src/pi/session-index.ts (head reader)
- *   6. default session root       — server/src/pi/session-index.ts SESSION_ROOT
+ *   6. default session root       — server/src/pi/session-index.ts (getAgentDir())
  *   7. replacement-factory path   — server/src/pi/session-host.ts
  *   8. teardown parity + reasons  — server/src/pi/session-host.ts (RuntimeSessionHost.dispose)
  *   9. pi-crew runtime read/abort — server/src/pi/crew.ts (crewActiveFor, crewAbortOwned)
