@@ -256,11 +256,11 @@ Nothing above is stubbed; every control reaches the sidecar.
   archive repo `funkyoctopus-archive`. Helmraiser and Leeboard are still
   private repos.
 
-## Verification baseline (2026-11-27)
+## Verification baseline (2026-11-28)
 
 - `npm run verify` (`tsc -b` strict + ESLint with `any`/unused as errors +
   Vitest): 3148 passed, 1 skipped, in 158 files. Vitest took 49.5 s at a
-  load average of about 9 on 8 cores.
+  load average of about 9 on 8 cores (44.7 s on 2026-11-28, after the dependency refresh).
   Two Vitest projects: `browser` (`src/`, jsdom) and `node` (`server/`,
   `scripts/`). The expected skip is the `pi-contract.test.ts` case that only
   runs once pi-crew binds per session (decision 13).
