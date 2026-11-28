@@ -925,6 +925,207 @@ describe('ChatSession live agent-turn rendering', () => {
     session.dispose();
   });
 
+  it('discards a failed turn when its delayed reload finishes after session replacement', async () => {
+    const orchestrator = fakeOrchestrator();
+    let finishOld!: (items: ChatTimelineItem[]) => void;
+    orchestrator.transcript.mockImplementationOnce(() => new Promise((resolve) => { finishOld = resolve; }));
+    orchestrator.openChat.mockResolvedValue({ items: preExisting });
+    const session = new ChatSession(orchestrator as unknown as ChatOrchestrator, undefined, 'tab-1');
+    const observer = orchestrator.observeHandlers[0]!;
+    observer.onChunk({ kind: 'turn-started', origin: 'agent' });
+    observer.onChunk({ kind: 'turn-ended', origin: 'agent', error: 'old failure' });
+    await vi.waitFor(() => expect(orchestrator.transcript).toHaveBeenCalledOnce());
+
+    await session.openChat('/sessions/new.jsonl');
+    finishOld(finalTimeline);
+    await settle();
+    expect(session.getSnapshot().messages).toEqual(preExisting);
+    expect(session.getSnapshot().busy).toBe(false);
+
+    orchestrator.transcript.mockResolvedValue(preExisting);
+    orchestrator.observeHandlers[1]!.onChunk({ kind: 'turn-ended', origin: 'agent' });
+    await vi.waitFor(() => expect(orchestrator.transcript).toHaveBeenCalledTimes(2));
+    await settle();
+    expect(session.getSnapshot().messages).toEqual(preExisting);
+    session.dispose();
+  });
+
+  it('discards an old failure queued behind observation work before session replacement', async () => {
+    const orchestrator = fakeOrchestrator();
+    let releaseEarlier!: (items: ChatTimelineItem[]) => void;
+    orchestrator.transcript.mockImplementationOnce(() => new Promise((resolve) => { releaseEarlier = resolve; }));
+    orchestrator.openChat.mockResolvedValue({ items: preExisting });
+    const session = new ChatSession(orchestrator as unknown as ChatOrchestrator, undefined, 'tab-1');
+    const observer = orchestrator.observeHandlers[0]!;
+    observer.onChunk({ kind: 'turn-started', origin: 'agent' });
+    observer.onChunk({ kind: 'turn-ended', origin: 'cli-1' });
+    await vi.waitFor(() => expect(orchestrator.transcript).toHaveBeenCalledOnce());
+    observer.onChunk({ kind: 'turn-ended', origin: 'agent', error: 'queued old failure' });
+
+    await session.openChat('/sessions/new.jsonl');
+    releaseEarlier(finalTimeline);
+    await settle();
+    expect(session.getSnapshot().messages).toEqual(preExisting);
+    expect(session.getSnapshot().busy).toBe(false);
+    expect(orchestrator.transcript).toHaveBeenCalledOnce();
+
+    orchestrator.transcript.mockResolvedValue(preExisting);
+    orchestrator.observeHandlers[1]!.onChunk({ kind: 'turn-ended', origin: 'agent' });
+    await vi.waitFor(() => expect(orchestrator.transcript).toHaveBeenCalledTimes(2));
+    await settle();
+    expect(session.getSnapshot().messages).toEqual(preExisting);
+    session.dispose();
+  });
+
+  it('STOP reconciles a deferred agent failure once and returns the local queue', async () => {
+    const orchestrator = fakeOrchestrator();
+    let finishReload!: (items: ChatTimelineItem[]) => void;
+    orchestrator.transcript.mockImplementationOnce(() => new Promise((resolve) => { finishReload = resolve; }));
+    const session = new ChatSession(orchestrator as unknown as ChatOrchestrator, undefined, 'tab-1');
+    const observer = orchestrator.observeHandlers[0]!;
+    session.send('local turn');
+    session.send('return queued text');
+    const queued = session.getSnapshot().queued;
+    observer.onChunk({ kind: 'turn-started', origin: 'agent' });
+    observer.onChunk({ kind: 'turn-ended', origin: 'agent', error: 'Provider unavailable' });
+    await settle();
+    expect(orchestrator.transcript).not.toHaveBeenCalled();
+    expect(messageList(session.getSnapshot()).filter((message) => message.error)).toEqual([]);
+
+    expect(session.cancel()).toEqual(queued);
+    expect(queued.map((message) => message.text)).toEqual(['return queued text']);
+    expect(session.getSnapshot().queued).toEqual([]);
+    expect(session.takeReturned()).toEqual([]);
+    expect(orchestrator.transcript).toHaveBeenCalledOnce();
+    finishReload(finalTimeline);
+    await vi.waitFor(() => expect(session.getSnapshot().messages).toEqual([
+      ...finalTimeline,
+      {
+        id: expect.any(String), role: 'assistant', steps: [], createdAt: expect.any(Number),
+        error: 'Provider unavailable',
+      },
+    ]));
+    expect(session.getSnapshot().busy).toBe(false);
+    expect(session.cancel()).toEqual([]);
+    expect(orchestrator.transcript).toHaveBeenCalledOnce();
+    expect(orchestrator.send).toHaveBeenCalledOnce();
+    session.dispose();
+  });
+
+  it('shows multiple deferred agent failures once in arrival order without replay on a plain end', async () => {
+    const orchestrator = fakeOrchestrator();
+    orchestrator.transcript.mockResolvedValue(finalTimeline);
+    const session = new ChatSession(orchestrator as unknown as ChatOrchestrator, undefined, 'tab-1');
+    const observer = orchestrator.observeHandlers[0]!;
+    session.send('local turn');
+    for (const error of ['First provider error', 'Second provider error']) {
+      observer.onChunk({ kind: 'turn-started', origin: 'agent' });
+      observer.onChunk({ kind: 'turn-ended', origin: 'agent', error });
+    }
+    await settle();
+    expect(orchestrator.transcript).not.toHaveBeenCalled();
+    expect(messageList(session.getSnapshot()).filter((message) => message.error)).toEqual([]);
+
+    orchestrator.sendHandlers[0]!.onDone();
+    await vi.waitFor(() => expect(session.getSnapshot().messages).toEqual([
+      ...finalTimeline,
+      ...['First provider error', 'Second provider error'].map((error) => ({
+        id: expect.any(String), role: 'assistant', steps: [], createdAt: expect.any(Number), error,
+      })),
+    ]));
+    const errors = messageList(session.getSnapshot()).filter((message) => message.error);
+    expect(errors[0]!.id).not.toBe(errors[1]!.id);
+    expect(orchestrator.transcript).toHaveBeenCalledOnce();
+    expect(session.getSnapshot().busy).toBe(false);
+
+    observer.onChunk({ kind: 'turn-started', origin: 'agent' });
+    observer.onChunk({ kind: 'turn-ended', origin: 'agent' });
+    await vi.waitFor(() => expect(session.getSnapshot().messages).toEqual(finalTimeline));
+    expect(orchestrator.transcript).toHaveBeenCalledTimes(2);
+    session.dispose();
+  });
+
+  it('ignores an error-bearing observed end from this tab without activity or reconciliation', async () => {
+    const orchestrator = fakeOrchestrator();
+    const session = new ChatSession(orchestrator as unknown as ChatOrchestrator, undefined, 'tab-1');
+    const activity = vi.fn();
+    session.subscribeActivity(activity);
+    const observer = orchestrator.observeHandlers[0]!;
+    const before = session.getSnapshot();
+    observer.onChunk({ kind: 'turn-started', origin: 'tab-1' });
+    observer.onChunk({ kind: 'turn-ended', origin: 'tab-1', error: 'own stream handles this' });
+    await settle();
+    expect(session.getSnapshot()).toBe(before);
+    expect(activity).not.toHaveBeenCalled();
+    expect(orchestrator.transcript).not.toHaveBeenCalled();
+    session.dispose();
+  });
+
+  it('clears deferred agent failures when starting a new conversation', async () => {
+    const orchestrator = fakeOrchestrator();
+    const session = new ChatSession(orchestrator as unknown as ChatOrchestrator, undefined, 'tab-1');
+    session.send('local turn');
+    const observer = orchestrator.observeHandlers[0]!;
+    observer.onChunk({ kind: 'turn-started', origin: 'agent' });
+    observer.onChunk({ kind: 'turn-ended', origin: 'agent', error: 'old failure' });
+    await settle();
+    expect(orchestrator.transcript).not.toHaveBeenCalled();
+
+    await session.newChat();
+    expect(session.getSnapshot().messages).toEqual([]);
+    orchestrator.observeHandlers[1]!.onChunk({ kind: 'turn-ended', origin: 'agent' });
+    await vi.waitFor(() => expect(orchestrator.transcript).toHaveBeenCalledOnce());
+    await settle();
+    expect(session.getSnapshot().messages).toEqual([]);
+    expect(session.getSnapshot().busy).toBe(false);
+    session.dispose();
+  });
+
+  it('does not append a pending or queued provider failure after disposal', async () => {
+    const orchestrator = fakeOrchestrator();
+    let finishReload!: (items: ChatTimelineItem[]) => void;
+    orchestrator.transcript.mockImplementationOnce(() => new Promise((resolve) => { finishReload = resolve; }));
+    const session = new ChatSession(orchestrator as unknown as ChatOrchestrator, undefined, 'tab-1');
+    const observer = orchestrator.observeHandlers[0]!;
+    observer.onChunk({ kind: 'turn-started', origin: 'agent' });
+    observer.onChunk({ kind: 'turn-ended', origin: 'agent', error: 'pending failure' });
+    await vi.waitFor(() => expect(orchestrator.transcript).toHaveBeenCalledOnce());
+    observer.onChunk({ kind: 'turn-ended', origin: 'agent', error: 'queued failure' });
+    session.dispose();
+    finishReload(finalTimeline);
+    await settle();
+    expect(session.getSnapshot().messages).toEqual(finalTimeline);
+    expect(orchestrator.transcript).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a deferred agent failure through a reconnect of the same conversation', async () => {
+    const transport = fakeTransport('open');
+    const orchestrator = fakeOrchestrator();
+    orchestrator.transcript.mockResolvedValue(finalTimeline);
+    const session = new ChatSession(orchestrator as unknown as ChatOrchestrator, transport, 'tab-1');
+    session.send('local turn');
+    const observer = orchestrator.observeHandlers[0]!;
+    observer.onChunk({ kind: 'turn-started', origin: 'agent' });
+    observer.onChunk({ kind: 'turn-ended', origin: 'agent', error: 'Provider unavailable' });
+    await settle();
+    transport.setState('closed');
+    transport.setState('open');
+    await settle();
+    expect(orchestrator.transcript).not.toHaveBeenCalled();
+
+    orchestrator.sendHandlers[0]!.onDone();
+    await vi.waitFor(() => expect(session.getSnapshot().messages).toEqual([
+      ...finalTimeline,
+      {
+        id: expect.any(String), role: 'assistant', steps: [], createdAt: expect.any(Number),
+        error: 'Provider unavailable',
+      },
+    ]));
+    expect(session.getSnapshot().busy).toBe(false);
+    expect(orchestrator.transcript).toHaveBeenCalledOnce();
+    session.dispose();
+  });
+
   it('a session switch mid-turn drops the partial agent message', async () => {
     const orchestrator = fakeOrchestrator();
     const switched: ChatTimelineItem[] = [
