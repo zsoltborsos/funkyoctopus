@@ -10,9 +10,12 @@
  *
  * So: `stat` every candidate (cheap), sort by mtime, and fully parse only the
  * newest `limit`. Of those, read just the head of each file — the header line
- * plus far enough to find the first user message, which is all a history row
- * renders. `modified` comes from the file's mtime, which is the same fallback
- * pi itself uses.
+ * plus far enough to reach the title. The title is the latest `session_info`
+ * name within that head, with the first user message as its fallback, so a row
+ * reads the same as chat search and the per-project list. A name recorded
+ * beyond the head is not seen, the cost this module already accepts for the
+ * first message. `modified` comes from the file's mtime, which is the same
+ * fallback pi itself uses.
  *
  * The cost of stopping early is `messageCount`, which cannot be known without
  * reading the whole file. It is therefore optional on `ChatSessionInfo`: the
