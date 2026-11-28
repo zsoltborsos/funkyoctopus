@@ -34,7 +34,7 @@ export interface ConnectionStateSource {
 }
 
 export type ChatLiveActivity =
-  /** `failed` when this window's turn ended in an error rather than an answer. */
+  /** `failed` when this window's or an observed agent turn ended in an error. */
   | { kind: 'turn-ended'; at: number; failed?: true }
   | { kind: 'crew'; at: number; status: 'completed' | 'needs_input' | 'error'; agentName: string };
 
@@ -168,6 +168,10 @@ export class ChatSession {
   private agentMessageId: string | null = null;
   /** Invalidates an in-flight replay baseline when the observed session changes. */
   private observationGeneration = 0;
+  /** Invalidates buffered provider failures only when the conversation is replaced. */
+  private conversationGeneration = 0;
+  /** Projection-only failures to append after their transcript reconciliation. */
+  private readonly pendingAgentErrors: ChatMessage[] = [];
   /** Foreign ends whose transcript reconciliation is deferred behind a local send. */
   private readonly pendingTurnNotifications: TurnAttentionTicket[] = [];
   /** True once the chat's tab closed; a flow pinned to it must not send. */
@@ -209,6 +213,8 @@ export class ChatSession {
    */
   dispose(): void {
     this.closed = true;
+    this.conversationGeneration += 1;
+    this.pendingAgentErrors.splice(0);
     this.stopFollowingTransport();
     this.observationGeneration += 1;
     this.cancelObserve?.();
@@ -517,6 +523,8 @@ export class ChatSession {
     /** The turn event the switch is: `reset`, or a folder switch's landing, which keeps what queued for it. */
     event: TurnEvent = { type: 'reset' },
   ): void {
+    this.conversationGeneration += 1;
+    this.pendingAgentErrors.splice(0);
     this.cancelStream?.();
     this.cancelStream = null;
     this.awaitedTurnReject?.(new Error('chat changed before the turn completed'));
@@ -600,6 +608,7 @@ export class ChatSession {
     baseline: ReadonlySet<string> | null | undefined,
   ): void {
     if (generation !== this.observationGeneration) return;
+    const conversationGeneration = this.conversationGeneration;
     this.cancelObserve = this.orchestrator.observe(
       {
         onChunk: (chunk) => {
@@ -634,10 +643,13 @@ export class ChatSession {
           }
           if (chunk.kind === 'turn-ended') {
             this.foreignTurnEndedEpoch += 1;
-            this.emitActivity({ kind: 'turn-ended', at: Date.now() });
+            this.emitActivity({
+              kind: 'turn-ended', at: Date.now(),
+              ...(chunk.error !== undefined ? { failed: true as const } : {}),
+            });
           }
           this.observationWork = this.observationWork
-            .then(() => this.followSharedSession(chunk, ticket))
+            .then(() => this.followSharedSession(chunk, conversationGeneration, ticket))
             .catch(() => undefined);
         },
         onEnd: () => {
@@ -654,6 +666,7 @@ export class ChatSession {
       ChatChunk,
       { kind: 'session-changed' | 'turn-started' | 'turn-ended' | 'agent-chunk' }
     >,
+    conversationGeneration: number,
     ticket?: TurnAttentionTicket | null,
   ): Promise<void> {
     if (chunk.kind === 'turn-started') {
@@ -662,6 +675,16 @@ export class ChatSession {
     }
 
     if (chunk.kind === 'turn-ended') {
+      if (chunk.error !== undefined) {
+        if (this.closed || conversationGeneration !== this.conversationGeneration) return;
+        this.pendingAgentErrors.push({
+          id: nextId(),
+          role: 'assistant',
+          steps: [],
+          createdAt: Date.now(),
+          error: chunk.error,
+        });
+      }
       // A turn of this tab's own defers the reload, and the notification with it.
       if (this.turn.local !== 'idle' && ticket) this.pendingTurnNotifications.push(ticket);
       await this.dispatchSettled({ type: 'foreign-ended', origin: chunk.origin });
@@ -837,6 +860,10 @@ export class ChatSession {
       // The reload failed, but the agent turn is closed: its stale partial
       // must not outlive it with busy already false.
       this.dropAgentMessage();
+    }
+    const errors = this.pendingAgentErrors.splice(0);
+    if (errors.length > 0) {
+      this.set({ ...this.snapshot, messages: [...this.snapshot.messages, ...errors] });
     }
     for (const ticket of this.pendingTurnNotifications.splice(0)) {
       this.finishTurnNotification(ticket);

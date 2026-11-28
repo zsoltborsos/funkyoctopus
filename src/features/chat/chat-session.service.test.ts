@@ -835,6 +835,96 @@ describe('ChatSession live agent-turn rendering', () => {
     expect(session.getSnapshot().turnNotice).toBeNull();
   });
 
+  it('shows a failed agent turn when the triggered run reports a provider error', async () => {
+    const orchestrator = fakeOrchestrator();
+    let finishReload!: (items: ChatTimelineItem[]) => void;
+    orchestrator.transcript.mockImplementationOnce(() => new Promise((resolve) => { finishReload = resolve; }));
+    const session = new ChatSession(orchestrator as unknown as ChatOrchestrator, undefined, 'tab-1');
+    const activity = vi.fn();
+    session.subscribeActivity(activity);
+    const observer = orchestrator.observeHandlers[0]!;
+
+    observer.onChunk({ kind: 'turn-started', origin: 'agent' });
+    observer.onChunk(agentChunk({ kind: 'text', delta: 'partial' }));
+    observer.onChunk({ kind: 'turn-ended', origin: 'agent', error: 'Rate limit exceeded' });
+    await vi.waitFor(() => expect(orchestrator.transcript).toHaveBeenCalledOnce());
+    expect(messageList(session.getSnapshot()).filter((message) => message.error)).toEqual([]);
+    expect(session.getSnapshot().busy).toBe(true);
+
+    finishReload(finalTimeline);
+    await vi.waitFor(() => expect(session.getSnapshot().messages).toEqual([
+      ...finalTimeline,
+      {
+        id: expect.any(String), role: 'assistant', steps: [], createdAt: expect.any(Number),
+        error: 'Rate limit exceeded',
+      },
+    ]));
+    expect(messageList(session.getSnapshot()).filter((message) => message.streaming)).toEqual([]);
+    expect(session.getSnapshot().busy).toBe(false);
+    expect(activity).toHaveBeenCalledExactlyOnceWith({
+      kind: 'turn-ended', failed: true, at: expect.any(Number),
+    });
+    session.dispose();
+  });
+
+  it('shows a failed agent turn after a rejected transcript reload drops its partial', async () => {
+    const orchestrator = fakeOrchestrator();
+    orchestrator.openChat.mockResolvedValue({ items: preExisting });
+    orchestrator.transcript.mockRejectedValue(new Error('transcript down'));
+    const session = new ChatSession(orchestrator as unknown as ChatOrchestrator, undefined, 'tab-1');
+    await session.openChat('/sessions/one.jsonl');
+    const observer = orchestrator.observeHandlers[1]!;
+
+    observer.onChunk({ kind: 'turn-started', origin: 'agent' });
+    observer.onChunk(agentChunk({ kind: 'text', delta: 'partial' }));
+    await settle();
+    expect(messageList(session.getSnapshot()).some((message) => message.streaming)).toBe(true);
+    observer.onChunk({ kind: 'turn-ended', origin: 'agent', error: 'Provider unavailable' });
+
+    await vi.waitFor(() => expect(session.getSnapshot().messages).toEqual([
+      ...preExisting,
+      {
+        id: expect.any(String), role: 'assistant', steps: [], createdAt: expect.any(Number),
+        error: 'Provider unavailable',
+      },
+    ]));
+    expect(session.getSnapshot().busy).toBe(false);
+    expect(orchestrator.transcript).toHaveBeenCalledOnce();
+    session.dispose();
+  });
+
+  it('defers an agent failure behind a local turn until its transcript reload settles', async () => {
+    const orchestrator = fakeOrchestrator();
+    let finishReload!: (items: ChatTimelineItem[]) => void;
+    orchestrator.transcript.mockImplementationOnce(() => new Promise((resolve) => { finishReload = resolve; }));
+    const session = new ChatSession(orchestrator as unknown as ChatOrchestrator, undefined, 'tab-1');
+    const observer = orchestrator.observeHandlers[0]!;
+    session.send('waiting local turn');
+
+    observer.onChunk({ kind: 'turn-started', origin: 'agent' });
+    observer.onChunk(agentChunk({ kind: 'text', delta: 'partial' }));
+    observer.onChunk({ kind: 'turn-ended', origin: 'agent', error: 'Rate limit exceeded' });
+    await settle();
+    expect(orchestrator.transcript).not.toHaveBeenCalled();
+    expect(messageList(session.getSnapshot()).filter((message) => message.error)).toEqual([]);
+    expect(session.getSnapshot().busy).toBe(true);
+
+    orchestrator.sendHandlers[0]!.onDone();
+    await vi.waitFor(() => expect(orchestrator.transcript).toHaveBeenCalledOnce());
+    expect(messageList(session.getSnapshot()).filter((message) => message.error)).toEqual([]);
+    finishReload(finalTimeline);
+    await vi.waitFor(() => expect(session.getSnapshot().messages).toEqual([
+      ...finalTimeline,
+      {
+        id: expect.any(String), role: 'assistant', steps: [], createdAt: expect.any(Number),
+        error: 'Rate limit exceeded',
+      },
+    ]));
+    expect(session.getSnapshot().busy).toBe(false);
+    expect(messageList(session.getSnapshot()).filter((message) => message.streaming)).toEqual([]);
+    session.dispose();
+  });
+
   it('a session switch mid-turn drops the partial agent message', async () => {
     const orchestrator = fakeOrchestrator();
     const switched: ChatTimelineItem[] = [
