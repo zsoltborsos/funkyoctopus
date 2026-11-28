@@ -40,9 +40,12 @@ export async function writeStateFile(
     try {
       await file.writeFile(text);
       await file.sync();
-    } finally {
-      await file.close();
+    } catch (error) {
+      // Closing is still required, but must not hide the write/sync failure.
+      await file.close().catch(() => undefined);
+      throw error;
     }
+    await file.close();
     await rename(pending, join(dir, name));
   } catch (error) {
     await unlink(pending).catch(() => undefined);
