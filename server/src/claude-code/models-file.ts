@@ -9,12 +9,11 @@
  * A file that cannot be read or does not validate is not trusted at all.
  */
 
-import { randomUUID } from 'node:crypto';
-import { open, readFile, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CLAUDE_CODE_PROVIDER, type ModelOption } from '../../../src/shared/transport/protocol.ts';
 import { messageOf } from '../util/errors.ts';
 import { isRecord } from '../util/records.ts';
+import { readStateFile, writeStateFile } from '../util/state-file.ts';
 import type { ClaudeModelCache } from './models.ts';
 
 export const MODELS_FILE = 'claude-models.json';
@@ -61,19 +60,9 @@ function parseModels(text: string): { models: ModelOption[] } | { invalid: strin
  */
 async function saveModels(stateDir: string, models: ModelOption[]): Promise<void> {
   const text = `${JSON.stringify({ version: MODELS_VERSION, models }, null, 2)}\n`;
-  const pending = join(stateDir, `${PENDING_PREFIX}${randomUUID()}.json`);
   try {
-    // On disk before it replaces the old file.
-    const file = await open(pending, 'w', 0o600);
-    try {
-      await file.writeFile(text);
-      await file.sync();
-    } finally {
-      await file.close();
-    }
-    await rename(pending, join(stateDir, MODELS_FILE));
+    await writeStateFile(stateDir, MODELS_FILE, PENDING_PREFIX, text);
   } catch (error) {
-    await unlink(pending).catch(() => undefined);
     console.error(`[models] keeping the Claude model list failed: ${messageOf(error)}`);
   }
 }
@@ -83,16 +72,16 @@ async function saveModels(stateDir: string, models: ModelOption[]): Promise<void
  * that cannot be read or does not validate gives no list and the warning to log.
  */
 async function loadModels(path: string): Promise<{ models: ModelOption[] | null; warnings: string[] }> {
-  let text: string;
-  try {
-    text = await readFile(path, 'utf8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { models: null, warnings: [] };
-    return { models: null, warnings: [`${path} could not be read (${messageOf(error)}); offering the aliases until a Claude tab runs`] };
+  const loaded = await readStateFile(path, (text) => {
+    const parsed = parseModels(text);
+    return 'invalid' in parsed ? parsed : { value: parsed.models };
+  });
+  if (loaded.kind === 'absent') return { models: null, warnings: [] };
+  if (loaded.kind === 'unreadable') {
+    return { models: null, warnings: [`${path} could not be read (${loaded.reason}); offering the aliases until a Claude tab runs`] };
   }
-  const parsed = parseModels(text);
-  if ('invalid' in parsed) return { models: null, warnings: [`${path} is ${parsed.invalid}; offering the aliases until a Claude tab runs`] };
-  return { models: parsed.models, warnings: [] };
+  if (loaded.kind === 'invalid') return { models: null, warnings: [`${path} is ${loaded.reason}; offering the aliases until a Claude tab runs`] };
+  return { models: loaded.value, warnings: [] };
 }
 
 /**

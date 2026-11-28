@@ -10,12 +10,11 @@
  * does not validate is not trusted at all.
  */
 
-import { randomUUID } from 'node:crypto';
-import { open, readFile, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { SlashCommand } from '@anthropic-ai/claude-agent-sdk';
 import { messageOf } from '../util/errors.ts';
 import { isRecord } from '../util/records.ts';
+import { readStateFile, writeStateFile } from '../util/state-file.ts';
 import { SAVED_ROOTS_LIMIT, type ClaudeCommandCache, type SavedCommands } from './commands.ts';
 
 export const COMMANDS_FILE = 'claude-commands.json';
@@ -80,18 +79,9 @@ function parseCommands(text: string): { roots: SavedCommands[] } | { invalid: st
  */
 async function saveCommands(stateDir: string, roots: SavedCommands[]): Promise<void> {
   const text = `${JSON.stringify({ version: COMMANDS_VERSION, roots }, null, 2)}\n`;
-  const pending = join(stateDir, `${PENDING_PREFIX}${randomUUID()}.json`);
   try {
-    const file = await open(pending, 'w', 0o600);
-    try {
-      await file.writeFile(text);
-      await file.sync();
-    } finally {
-      await file.close();
-    }
-    await rename(pending, join(stateDir, COMMANDS_FILE));
+    await writeStateFile(stateDir, COMMANDS_FILE, PENDING_PREFIX, text);
   } catch (error) {
-    await unlink(pending).catch(() => undefined);
     console.error(`[commands] keeping the Claude command lists failed: ${messageOf(error)}`);
   }
 }
@@ -107,16 +97,16 @@ export async function openClaudeCommands(
   if (stateDir === null) return { cache: { roots: [] }, warnings: [] };
   const path = join(stateDir, COMMANDS_FILE);
   const persist = (roots: SavedCommands[]): void => void saveCommands(stateDir, roots);
-  let text: string;
-  try {
-    text = await readFile(path, 'utf8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { cache: { roots: [], persist }, warnings: [] };
-    return { cache: { roots: [], persist }, warnings: [`${path} could not be read (${messageOf(error)}); Claude tabs list their commands once their process runs`] };
+  const loaded = await readStateFile(path, (text) => {
+    const parsed = parseCommands(text);
+    return 'invalid' in parsed ? parsed : { value: parsed.roots };
+  });
+  if (loaded.kind === 'absent') return { cache: { roots: [], persist }, warnings: [] };
+  if (loaded.kind === 'unreadable') {
+    return { cache: { roots: [], persist }, warnings: [`${path} could not be read (${loaded.reason}); Claude tabs list their commands once their process runs`] };
   }
-  const parsed = parseCommands(text);
-  if ('invalid' in parsed) {
-    return { cache: { roots: [], persist }, warnings: [`${path} is ${parsed.invalid}; Claude tabs list their commands once their process runs`] };
+  if (loaded.kind === 'invalid') {
+    return { cache: { roots: [], persist }, warnings: [`${path} is ${loaded.reason}; Claude tabs list their commands once their process runs`] };
   }
-  return { cache: { roots: parsed.roots, persist }, warnings: [] };
+  return { cache: { roots: loaded.value, persist }, warnings: [] };
 }

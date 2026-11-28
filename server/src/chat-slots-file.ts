@@ -15,12 +15,12 @@
  * with `main` only and neither restores nor records tabs.
  */
 
-import { randomUUID } from 'node:crypto';
-import { open, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import type { EngineKind } from '../../src/shared/transport/protocol.ts';
 import { messageOf } from './util/errors.ts';
 import { isRecord } from './util/records.ts';
+import { readStateFile, writeStateFile } from './util/state-file.ts';
 
 export const SLOTS_FILE = 'slots.json';
 const SLOTS_LOCK = 'slots.lock';
@@ -89,18 +89,18 @@ const isFolder = (path: string): Promise<boolean> =>
  */
 export async function loadSlots(stateDir: string): Promise<{ records: SlotRecord[]; warnings: string[] }> {
   const path = slotsFilePath(stateDir);
-  let text: string;
-  try {
-    text = await readFile(path, 'utf8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { records: [], warnings: [] };
-    return { records: [], warnings: [`${path} could not be read (${messageOf(error)}); starting with main only`] };
+  const loaded = await readStateFile(path, (text) => {
+    const parsed = parseSlots(text);
+    return 'invalid' in parsed ? parsed : { value: parsed.records };
+  });
+  if (loaded.kind === 'absent') return { records: [], warnings: [] };
+  if (loaded.kind === 'unreadable') {
+    return { records: [], warnings: [`${path} could not be read (${loaded.reason}); starting with main only`] };
   }
-  const parsed = parseSlots(text);
-  if ('invalid' in parsed) return { records: [], warnings: [`${path} is ${parsed.invalid}; starting with main only`] };
+  if (loaded.kind === 'invalid') return { records: [], warnings: [`${path} is ${loaded.reason}; starting with main only`] };
   const warnings: string[] = [];
   const records = await Promise.all(
-    parsed.records.map(async (record) => {
+    loaded.value.map(async (record) => {
       if (record.root === null || (await isFolder(record.root))) return record;
       warnings.push(`${record.chatId}: ${record.root} is not an existing absolute folder; the tab restores empty at the global root`);
       return { ...record, root: null, session: null };
@@ -236,20 +236,10 @@ export class SlotsWriter {
       if (this.stopped && records === undefined) return;
       const text = `${JSON.stringify({ version: SLOTS_VERSION, slots: records ?? this.options.read() }, null, 2)}\n`;
       if (text === this.written) return;
-      const pending = join(this.options.stateDir, `${PENDING_PREFIX}${randomUUID()}.json`);
       try {
-        // On disk before it replaces the old file, so a crash leaves one whole file or the other.
-        const file = await open(pending, 'w', 0o600);
-        try {
-          await file.writeFile(text);
-          await file.sync();
-        } finally {
-          await file.close();
-        }
-        await rename(pending, slotsFilePath(this.options.stateDir));
+        await writeStateFile(this.options.stateDir, SLOTS_FILE, PENDING_PREFIX, text);
         this.written = text;
       } catch (error) {
-        await unlink(pending).catch(() => undefined);
         console.error(`[chats] recording the chat tabs failed: ${messageOf(error)}`);
       }
     });
