@@ -13,17 +13,9 @@ import type {
   ChatAttentionNotifications,
   TurnAttentionTicket,
 } from './chat-attention-notifications.service.ts';
-import { crewResultDetails } from './crew-card.ts';
 import { insertTimelineEvent, reduceChatChunk } from './chat-message.reducer.ts';
-import {
-  dropUnboundProvisional,
-  liveCrewEventFromChunk,
-  liveCrewEventFromCustom,
-  reduceLiveCrew,
-  shouldCountUnread,
-  type LiveCrewAgent,
-  type PendingControlCalls,
-} from './crew-live.ts';
+import { CrewLedger } from './crew-ledger.ts';
+import type { LiveCrewAgent } from './crew-live.ts';
 import {
   IDLE_TURN,
   reduceTurn,
@@ -139,14 +131,8 @@ export class ChatSession {
   private cancelStream: (() => void) | null = null;
   /** Observation stream for custom events arriving after a turn ends. */
   private cancelObserve: (() => void) | null = null;
-  /** Whether the chat panel is currently viewing the conversation. */
-  private crewViewed = false;
-  /**
-   * Live crew control calls awaiting their results, keyed by callId — so a
-   * result can be paired with its call. Session-local: never persisted and
-   * cleared on every lifecycle exit (turn end/error/cancel, chat switch).
-   */
-  private readonly pendingControl: PendingControlCalls = new Map();
+  /** The one live crew ledger: rows, pending control calls and unread. */
+  private readonly crew = new CrewLedger();
   /**
    * The folder the history list is scoped to; null means "every root". Only
    * `followRoot` writes it, from the tab identity (decision 16).
@@ -360,12 +346,8 @@ export class ChatSession {
           // Live crew activity from the turn's tool chunks (spawn call/result,
           // control calls + results); the tool step still lands in the
           // assistant message.
-          const live = liveCrewEventFromChunk(chunk, Date.now(), this.pendingControl);
-          if (live) {
-            this.set({
-              ...this.snapshot,
-              activeCrew: reduceLiveCrew(this.snapshot.activeCrew, live),
-            });
+          if (this.crew.ingestChunk(chunk, Date.now())) {
+            this.set({ ...this.snapshot, activeCrew: this.crew.rows });
           }
           patch((message) => reduceChatChunk(message, chunk));
         },
@@ -380,12 +362,12 @@ export class ChatSession {
           else completion?.reject(new Error('completed assistant reply is missing'));
           // The parent turn ended: unbound provisional rows that never got a
           // result die with it; bound rows survive (async subagent work).
-          this.pendingControl.clear();
+          this.crew.endTurn();
           // Before the dispatch: a drained message opens a stream of its own.
           finish();
           this.dispatch(
             { type: 'local-ended' },
-            { activeCrew: dropUnboundProvisional(this.snapshot.activeCrew) },
+            { activeCrew: this.crew.rows },
           );
           // A turn is something the cockpit did to the session: its first
           // message titles it and its mtime moved. Best effort; the bar simply
@@ -427,14 +409,14 @@ export class ChatSession {
           // A turn that failed has still ended: its tab and the away digest must see it.
           this.emitActivity({ kind: 'turn-ended', at: Date.now(), failed: true });
           completion?.reject(new Error(message));
-          this.pendingControl.clear();
+          this.crew.endTurn();
           finish();
           // The engine will not drive a conversation another Claude Code holds: the next message
           // would fork it, and the owner has not chosen that. What was queued goes back to them.
           const refused = code === CLAUDE_LIVE_ELSEWHERE;
           this.dispatch(
             { type: 'local-ended', refused },
-            { activeCrew: dropUnboundProvisional(this.snapshot.activeCrew), refused },
+            { activeCrew: this.crew.rows, refused },
           );
         },
       },
@@ -474,13 +456,13 @@ export class ChatSession {
     this.cancelStream = null;
     this.awaitedTurnReject?.(new Error('chat turn cancelled'));
     this.awaitedTurnReject = null;
-    this.pendingControl.clear();
+    this.crew.endTurn();
     this.pendingTurnNotifications.splice(0);
     const queued = this.turn.queue;
     this.dispatch(
       { type: 'cancel' },
       {
-        activeCrew: dropUnboundProvisional(this.snapshot.activeCrew),
+        activeCrew: this.crew.rows,
         messages: this.snapshot.messages.map((item) =>
           !isChatEventItem(item) && !isCrewAuditItem(item) && item.streaming
             ? { ...item, streaming: false, stopped: true }
@@ -539,7 +521,7 @@ export class ChatSession {
     this.cancelStream = null;
     this.awaitedTurnReject?.(new Error('chat changed before the turn completed'));
     this.awaitedTurnReject = null;
-    this.pendingControl.clear();
+    this.crew.reset();
     this.pendingTurnNotifications.splice(0);
     this.subscribeToEvents();
     // A live agent-turn partial belongs to the previous conversation view; the
@@ -563,8 +545,8 @@ export class ChatSession {
         // Stale once the path moved; `refresh` re-reads it.
         activeSession:
           this.snapshot.activeSession?.path === activeSessionPath ? this.snapshot.activeSession : null,
-        activeCrew: [],
-        crewUnread: 0,
+        activeCrew: this.crew.rows,
+        crewUnread: this.crew.unread,
         refused: false,
       },
     );
@@ -904,53 +886,22 @@ export class ChatSession {
     if (chunk.kind !== 'custom-message') return;
     const next = insertTimelineEvent(this.snapshot.messages, chunk);
     if (next === this.snapshot.messages) return; // duplicate — nothing to update
-    const patch: Partial<ChatSessionSnapshot> = { messages: next };
-    const live = liveCrewEventFromCustom(chunk);
-    if (live) {
-      const before = this.snapshot.activeCrew;
-      if (live.kind === 'crew-result') {
-        const terminal =
-          live.status === 'completed' || live.status === 'needs_input' || live.status === 'error'
-            ? live.status
-            : null;
-        if (terminal) {
-          const details = crewResultDetails(chunk.details);
-          const known = before.find((row) => row.agentId === live.agentId);
-          this.emitActivity({
-            kind: 'crew',
-            at: live.at,
-            status: terminal,
-            agentName: details?.agentName ?? known?.agentName ?? 'Crew agent',
-          });
-        }
-      } else if (live.kind === 'crew-status') {
-        const previous = new Map(
-          before.flatMap((row) =>
-            row.agentId ? [[row.agentId, row] as const] : [],
-          ),
-        );
-        for (const agent of live.agents) {
-          if (
-            (agent.status === 'completed' || agent.status === 'needs_input') &&
-            previous.get(agent.id)?.status !== agent.status
-          ) {
-            this.emitActivity({
-              kind: 'crew',
-              at: live.at,
-              status: agent.status,
-              agentName: previous.get(agent.id)?.agentName ?? 'Crew agent',
-            });
-          }
-        }
-      }
-      const after = reduceLiveCrew(before, live);
-      patch.activeCrew = after;
-      this.attention?.crewChanged(this.orchestrator.chatId, chunk, before, after, liveForAttention);
+    const transitions = this.crew.ingestEvent(chunk);
+    for (const transition of transitions) {
+      this.emitActivity({
+        kind: 'crew',
+        at: transition.at,
+        status: transition.status,
+        agentName: transition.agentName,
+      });
     }
-    if (shouldCountUnread(chunk) && !this.crewViewed) {
-      patch.crewUnread = this.snapshot.crewUnread + 1;
-    }
-    this.set({ ...this.snapshot, ...patch });
+    this.attention?.crewTransitions(this.orchestrator.chatId, transitions, liveForAttention);
+    this.set({
+      ...this.snapshot,
+      messages: next,
+      activeCrew: this.crew.rows,
+      crewUnread: this.crew.unread,
+    });
   }
 
   private finishTurnNotification(ticket: TurnAttentionTicket | null): void {
@@ -963,12 +914,13 @@ export class ChatSession {
 
   /** Mark whether the chat panel is currently viewing the conversation. */
   setCrewViewed(viewed: boolean): void {
-    this.crewViewed = viewed;
+    this.crew.setViewed(viewed);
   }
 
   /** Reset the crew unread counter (the panel surfaced the updates). */
   markCrewSeen(): void {
-    this.set({ ...this.snapshot, crewUnread: 0 });
+    this.crew.markSeen();
+    this.set({ ...this.snapshot, crewUnread: this.crew.unread });
   }
 
   /**
@@ -999,11 +951,12 @@ export class ChatSession {
     this.cancelStream = null;
     this.awaitedTurnReject?.(new Error('chat changed before the turn completed'));
     this.awaitedTurnReject = null;
-    this.pendingControl.clear();
+    this.crew.endTurn();
     this.pendingTurnNotifications.splice(0);
     this.dispatch(
       { type: 'switch-started' },
       {
+        activeCrew: this.crew.rows,
         messages: this.snapshot.messages.map((item) =>
           !isChatEventItem(item) && !isCrewAuditItem(item) && item.streaming
             ? { ...item, streaming: false, stopped: true }

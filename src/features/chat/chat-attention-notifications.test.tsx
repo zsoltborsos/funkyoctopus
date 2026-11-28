@@ -11,6 +11,7 @@ import { SettingsPanel } from '@features/settings/SettingsPanel.tsx';
 import type { ChatOrchestrator } from './chat-orchestrator.client.ts';
 import { ChatSession } from './chat-session.service.ts';
 import { ChatAttentionNotifications } from './chat-attention-notifications.service.ts';
+import type { CrewTransition } from './crew-ledger.ts';
 
 interface CapturedNotification {
   title: string;
@@ -307,6 +308,71 @@ describe('crew attention', () => {
     observed.onChunk(status('live-2', Date.now() + 2));
     observed.onChunk(crewResult('historical', 'completed'));
     expect(note.captured).toHaveLength(1);
+  });
+});
+
+describe('crew transitions attention', () => {
+  const transition = (
+    status: CrewTransition['status'],
+    agentName = 'Scout',
+  ): CrewTransition => ({ agentName, status, at: 1 });
+
+  it('notifies each transition with its agent name as the body', () => {
+    hidden();
+    const note = notifications();
+    const prefs = new PreferencesService(new MemoryStorageAdapter());
+    prefs.update({ notifyChat: true });
+    const attention = new ChatAttentionNotifications(prefs);
+
+    attention.crewTransitions(
+      'chat-1',
+      [transition('completed'), transition('needs_input', 'Researcher'), transition('error', 'Builder')],
+      true,
+    );
+
+    expect(note.captured.map((item) => [item.title, item.body])).toEqual([
+      ['FO: crew agent completed', 'Scout'],
+      ['FO: crew agent needs_input', 'Researcher'],
+      ['FO: crew agent error', 'Builder'],
+    ]);
+  });
+
+  it('keeps the live-event, preference and visibility gates', () => {
+    hidden();
+    const note = notifications();
+    const prefs = new PreferencesService(new MemoryStorageAdapter());
+    const attention = new ChatAttentionNotifications(prefs);
+
+    // A readback is not live news, even with everything else on.
+    prefs.update({ notifyChat: true });
+    attention.crewTransitions('chat-1', [transition('completed')], false);
+    expect(note.captured).toEqual([]);
+
+    // Notifications off.
+    prefs.update({ notifyChat: false });
+    attention.crewTransitions('chat-1', [transition('completed')], true);
+    expect(note.captured).toEqual([]);
+
+    // The page is visible: the owner is already looking at it.
+    prefs.update({ notifyChat: true });
+    hidden(false);
+    attention.crewTransitions('chat-1', [transition('completed')], true);
+    expect(note.captured).toEqual([]);
+  });
+
+  it('does nothing without permission or the Notification API', () => {
+    hidden();
+    const note = notifications('denied');
+    const prefs = new PreferencesService(new MemoryStorageAdapter());
+    prefs.update({ notifyChat: true });
+    const attention = new ChatAttentionNotifications(prefs);
+    attention.crewTransitions('chat-1', [transition('completed')], true);
+    expect(note.captured).toEqual([]);
+
+    vi.stubGlobal('Notification', undefined);
+    expect(() =>
+      attention.crewTransitions('chat-1', [transition('completed')], true),
+    ).not.toThrow();
   });
 });
 

@@ -1,17 +1,14 @@
 import { token } from '@core/container/container.ts';
 import type { PreferencesService } from '@features/settings/preferences.service.ts';
-import type { ChatEventItem, ChatTimelineItem } from './chat.types.ts';
+import type { ChatTimelineItem } from './chat.types.ts';
 import { isChatEventItem, isCrewAuditItem } from './chat.types.ts';
-import { crewResultDetails } from './crew-card.ts';
-import type { LiveCrewAgent } from './crew-live.ts';
+import type { CrewTransition } from './crew-ledger.ts';
 
 export interface TurnAttentionTicket {
   readonly eligibleAtArrival: boolean;
   /** The tab the turn ended in: a click shows it. */
   readonly chatId: string;
 }
-
-const ATTENTION_STATUSES = new Set(['completed', 'needs_input', 'error']);
 
 /**
  * Browser-only attention policy for chat and crew completion.
@@ -72,34 +69,15 @@ export class ChatAttentionNotifications {
     this.show('FO: turn finished', body, ticket.chatId);
   }
 
-  /** Notify newly reached crew attention states, never unchanged snapshots. */
-  crewChanged(
+  /** Notify the crew transitions the ledger decided, never unchanged snapshots. */
+  crewTransitions(
     chatId: string,
-    event: ChatEventItem,
-    before: LiveCrewAgent[],
-    after: LiveCrewAgent[],
+    transitions: readonly CrewTransition[],
     liveEvent: boolean,
   ): void {
     if (!liveEvent || !this.canNotify()) return;
-
-    if (event.customType === 'crew-result') {
-      const details = crewResultDetails(event.details);
-      if (!details || !ATTENTION_STATUSES.has(details.status)) return;
-      const row = details.agentId
-        ? before.find((agent) => agent.agentId === details.agentId)
-        : undefined;
-      if (row?.status === details.status) return;
-      const label = row?.agentName ?? details.agentName;
-      if (label) this.show(`FO: crew agent ${details.status}`, label, chatId);
-      return;
-    }
-
-    if (event.customType !== 'crew-status') return;
-    for (const agent of after) {
-      if (!ATTENTION_STATUSES.has(agent.status)) continue;
-      const previous = before.find((row) => row.agentId === agent.agentId);
-      if (previous?.status === agent.status) continue;
-      this.show(`FO: crew agent ${agent.status}`, agent.agentName, chatId);
+    for (const transition of transitions) {
+      this.show(`FO: crew agent ${transition.status}`, transition.agentName, chatId);
     }
   }
 
