@@ -428,6 +428,26 @@ describe('ScoutedDrafts', () => {
     expect(screen.getByLabelText('chat draft')).toHaveTextContent('Title: Repair flaky probe');
   });
 
+  it("keeps another row's error when a discuss is refused", async () => {
+    const s = setup();
+    await screen.findByText('SCOUTED (2)');
+    const failedRow = row('Cache expensive status reads');
+    const otherRow = row('Repair flaky probe');
+    s.create.mockRejectedValueOnce(new Error('root denied'));
+    fireEvent.click(within(failedRow).getByRole('button', { name: 'DISCUSS' }));
+    expect(await within(failedRow).findByRole('alert')).toHaveTextContent('root denied');
+    let release = () => {};
+    s.create.mockImplementationOnce(() => new Promise<string>((resolve) => { release = () => resolve('main'); }));
+    // The other row takes the lock first; this row's click is refused in the same batch.
+    act(() => {
+      fireEvent.click(within(otherRow).getByRole('button', { name: 'DISCUSS' }));
+      fireEvent.click(within(failedRow).getByRole('button', { name: 'DISCUSS' }));
+    });
+    await waitFor(() => expect(s.create).toHaveBeenCalledTimes(2));
+    expect(within(failedRow).getByRole('alert')).toHaveTextContent('root denied');
+    await act(async () => { release(); await Promise.resolve(); });
+  });
+
   it('leaves the accepted discussion pending when a same-batch duplicate is refused', async () => {
     const s = setup();
     await screen.findByText('SCOUTED (2)');

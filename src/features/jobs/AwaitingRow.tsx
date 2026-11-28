@@ -116,6 +116,8 @@ export function AwaitingRow({ row, jobs, busy, onPlanApproved, onReworked }: {
   };
   const reviewInOriginChat = async () => {
     if (busy || openingHandOff.current || !originAvailable || kind !== 'fo' || !originSession) return;
+    // Refuse before touching opening/error state: a busy hand-off is a no-op.
+    if (handOff.busy()) return;
     openingHandOff.current = true;
     setOpeningChat('origin');
     setChatError(null);
@@ -146,6 +148,7 @@ export function AwaitingRow({ row, jobs, busy, onPlanApproved, onReworked }: {
   };
   const openRunInChat = async () => {
     if (busy || openingHandOff.current || !row.worktree) return;
+    if (handOff.busy()) return;
     openingHandOff.current = true;
     setOpeningChat('fresh');
     setChatError(null);

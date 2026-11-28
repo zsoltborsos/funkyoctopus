@@ -129,7 +129,8 @@ export function ScoutedDrafts({
   const discuss = async (draft: HelmraiserScoutedDraft): Promise<void> => {
     if (!draft.path) return;
     const key = draftKey(draft);
-    if (discussing.current.has(key)) return;
+    // Refuse before touching the row's state: a busy hand-off is a no-op.
+    if (discussing.current.has(key) || handOff.busy()) return;
     discussing.current.add(key);
     patchRow(key, { pending: true, error: null });
     try {

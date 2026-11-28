@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from 'react';
+import { useRef, useState, useSyncExternalStore } from 'react';
 import { useService } from '@core/container/useService.ts';
 import type { EngineKind, LeeboardEntry } from '@shared/transport/protocol.ts';
 import { CHAT_SESSIONS } from '../chat-sessions.service.ts';
@@ -39,15 +39,20 @@ export function useTakeIt(): UseTakeIt {
   const handOff = useService(PROMPT_HAND_OFF);
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The action that owns `pending`, so a refused call can never clear another's.
+  const action = useRef<symbol | null>(null);
   const waiting = useSyncExternalStore(tabs.reviewNavigation.subscribe, tabs.reviewNavigation.isPending);
 
   const route = (entry: LeeboardEntry, to: HandOffTarget): void => {
-    if (pending) return;
+    // Refuse before touching the panel's own state: a busy hand-off is a no-op.
+    if (pending || handOff.busy()) return;
+    const mine = Symbol('take');
+    action.current = mine;
     setPending(entry.id);
     setError(null);
     void (async () => {
       try {
-        await handOff.handOff({
+        const outcome = await handOff.handOff({
           to,
           focus: true,
           prompt: async () => {
@@ -56,25 +61,35 @@ export function useTakeIt(): UseTakeIt {
             return takePrompt(entry, shown?.entry?.body ?? null);
           },
         });
+        if (outcome === 'busy') return;
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        if (action.current === mine) setError(e instanceof Error ? e.message : String(e));
       } finally {
-        setPending(null);
+        if (action.current === mine) {
+          action.current = null;
+          setPending(null);
+        }
       }
     })();
   };
 
   const reviewDigest: UseTakeIt['reviewDigest'] = (counts, kind) => {
-    if (pending) return;
+    if (pending || handOff.busy()) return;
+    const mine = Symbol('digest');
+    action.current = mine;
     setPending('digest');
     setError(null);
     void (async () => {
       try {
-        await handOff.handOff({ to: { create: { kind, root: null } }, prompt: reviewPrompt(counts), focus: true });
+        const outcome = await handOff.handOff({ to: { create: { kind, root: null } }, prompt: reviewPrompt(counts), focus: true });
+        if (outcome === 'busy') return;
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        if (action.current === mine) setError(e instanceof Error ? e.message : String(e));
       } finally {
-        setPending(null);
+        if (action.current === mine) {
+          action.current = null;
+          setPending(null);
+        }
       }
     })();
   };

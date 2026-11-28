@@ -442,6 +442,26 @@ describe('discussion / review navigation', () => {
 });
 
 describe('shared review navigation', () => {
+  it('keeps the chat error when a refused review hand-off is clicked', async () => {
+    const second = { ...rowFor('plan'), run_id: 'other-run', origin: { ...origin, session: '/sessions/other.jsonl' } };
+    const s = setup(rowFor('plan'), true, [second]);
+    const buttons = await screen.findAllByRole('button', { name: 'REVIEW IN ITS CHAT' });
+    s.tabs.reviewInOrigin.mockRejectedValueOnce(new Error('open failed'));
+    await userEvent.click(buttonAt(buttons, 0));
+    expect(await screen.findByRole('alert')).toHaveTextContent('open failed');
+    let release = () => {};
+    s.tabs.reviewInOrigin.mockImplementationOnce(() => new Promise<string>((resolve) => { release = () => resolve('main'); }));
+    const current = () => screen.getAllByRole('button', { name: 'REVIEW IN ITS CHAT' });
+    // The other row takes the lock first; this row's click is refused in the same batch.
+    act(() => {
+      fireEvent.click(buttonAt(current(), 1));
+      fireEvent.click(buttonAt(current(), 0));
+    });
+    await waitFor(() => expect(s.tabs.reviewInOrigin).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole('alert')).toHaveTextContent('open failed');
+    await act(async () => { release(); await Promise.resolve(); });
+  });
+
   it.each(['merge', 'plan'])('keeps the first %s prompt paired with its chat when another row tries a delayed open', async (pending) => {
     const first = rowFor(pending);
     const second = { ...rowFor('plan'), run_id: 'other-run', origin: { ...origin, session: '/sessions/other.jsonl' } };

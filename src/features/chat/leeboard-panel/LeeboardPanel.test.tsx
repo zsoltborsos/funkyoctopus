@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Container } from '@core/container/container.ts';
 import { ContainerProvider } from '@core/container/ContainerContext.tsx';
@@ -95,7 +95,7 @@ function DraftProbe() {
 function mount(
   briefs: LeeboardBriefResult[] = [{ brief: FULL }],
   review: LeeboardReviewResult | Promise<LeeboardReviewResult> = NO_REVIEW,
-  show: (id: string) => LeeboardShowResult = (id) => ({ entry: null, error: { code: 'leeboard_unknown_id', message: `no entry ${id}` } }),
+  show: (id: string) => LeeboardShowResult | Promise<LeeboardShowResult> = (id) => ({ entry: null, error: { code: 'leeboard_unknown_id', message: `no entry ${id}` } }),
   routed: LeeboardOpenResult = { open: [] },
   mine: LeeboardAskedResult = { asked: [] },
   holds?: LeeboardHoldsResult,
@@ -593,6 +593,24 @@ const routedRow = (id: string, title: string, to: string, chatId: string | null,
 });
 
 describe('LeeboardPanel: take it (T3 L5)', () => {
+  it("keeps the first take's label when a same-batch duplicate is refused", async () => {
+    const { promise, resolve } = deferred<LeeboardShowResult>();
+    const { open, pane, composed } = mount([{ brief: FULL }], NO_REVIEW, () => promise);
+    await open('Inbox');
+    const take = await within(pane()).findByRole('button', { name: 'take it' });
+    act(() => { fireEvent.click(take); fireEvent.click(take); });
+    const taking = within(pane()).getByRole('button', { name: 'taking…' });
+    expect(taking).toBeDisabled();
+    expect(within(pane()).queryByRole('button', { name: 'take it' })).toBeNull();
+    expect(composed).toEqual([]);
+    await act(async () => {
+      resolve({ entry: { ...FULL.inbox[0]!, body: 'Build the panel.' } });
+      await promise;
+    });
+    await waitFor(() => expect(composed).toHaveLength(1));
+    expect(within(pane()).queryByRole('button', { name: 'taking…' })).toBeNull();
+  });
+
   it('take it waits for the review lock', async () => {
     const { open, pane, tabs } = mount([{ brief: FULL }], NO_REVIEW, (id) => ({
       entry: { ...FULL.inbox[0]!, id, body: 'Build the panel.' },

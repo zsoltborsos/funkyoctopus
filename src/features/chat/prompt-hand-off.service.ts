@@ -45,6 +45,11 @@ export class PromptHandOff {
     };
   }
 
+  /** Whether another hand-off holds the review lock right now. */
+  busy(): boolean {
+    return this.tabs.reviewNavigation.isPending();
+  }
+
   // The lock is taken before the first await, so two clicks in one batch
   // produce exactly one hand-off; the second resolves 'busy' with no effect.
   handOff = async (request: HandOffRequest): Promise<HandOffOutcome> => {
