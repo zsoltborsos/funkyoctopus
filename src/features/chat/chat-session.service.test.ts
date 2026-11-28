@@ -963,6 +963,64 @@ describe('ChatSession live agent-turn rendering', () => {
     session.dispose();
   });
 
+  it('reconciles a failed run split across observers after two queued foreign session changes', async () => {
+    const orchestrator = fakeOrchestrator();
+    let finishFirstSwitch!: (items: ChatTimelineItem[]) => void;
+    let finishSecondSwitch!: (items: ChatTimelineItem[]) => void;
+    let finishReload!: (items: ChatTimelineItem[]) => void;
+    orchestrator.transcript
+      .mockImplementationOnce(() => new Promise((resolve) => { finishFirstSwitch = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { finishSecondSwitch = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { finishReload = resolve; }));
+    const session = new ChatSession(orchestrator as unknown as ChatOrchestrator, undefined, 'tab-1');
+    const activity = vi.fn();
+    session.subscribeActivity(activity);
+    const firstObserver = orchestrator.observeHandlers[0]!;
+    firstObserver.onChunk({ kind: 'session-changed', origin: 'cli-1', session: null });
+    firstObserver.onChunk({ kind: 'session-changed', origin: 'cli-2', session: null });
+    firstObserver.onChunk({ kind: 'turn-started', origin: 'agent' });
+    firstObserver.onChunk(agentChunk({ kind: 'text', delta: 'partial report' }));
+    await vi.waitFor(() => expect(orchestrator.transcript).toHaveBeenCalledOnce());
+
+    finishFirstSwitch(preExisting);
+    await vi.waitFor(() => expect(orchestrator.transcript).toHaveBeenCalledTimes(2));
+    expect(orchestrator.observe).toHaveBeenCalledTimes(2);
+    // The first switch opened a new observer, but the second switch is still pending.
+    // Its end must match the start queued on the original observer above.
+    orchestrator.observeHandlers[1]!.onChunk({
+      kind: 'turn-ended', origin: 'agent', error: 'Provider failed after both switches',
+    });
+    finishSecondSwitch(preExisting);
+    await vi.waitFor(() => expect(orchestrator.transcript).toHaveBeenCalledTimes(3));
+    expect(session.getSnapshot().busy).toBe(true);
+    expect(messageList(session.getSnapshot()).filter((message) => message.error)).toEqual([]);
+    expect(activity).toHaveBeenCalledExactlyOnceWith({
+      kind: 'turn-ended', failed: true, at: expect.any(Number),
+    });
+
+    session.send('queued after both switches');
+    expect(orchestrator.send).not.toHaveBeenCalled();
+    expect(session.getSnapshot().queued.map((message) => message.text)).toEqual(['queued after both switches']);
+    finishReload(finalTimeline);
+    await vi.waitFor(() => expect(orchestrator.send).toHaveBeenCalledExactlyOnceWith(
+      'queued after both switches', expect.anything(), undefined, [], 'tab-1',
+    ));
+    expect(session.getSnapshot().messages.slice(0, finalTimeline.length + 1)).toEqual([
+      ...finalTimeline,
+      {
+        id: expect.any(String), role: 'assistant', steps: [], createdAt: expect.any(Number),
+        error: 'Provider failed after both switches',
+      },
+    ]);
+    expect(messageList(session.getSnapshot()).filter((message) => message.error)).toHaveLength(1);
+    expect(session.getSnapshot().queued).toEqual([]);
+    expect(session.getSnapshot().turnNotice).toBeNull();
+    orchestrator.sendHandlers[0]!.onDone();
+    expect(session.getSnapshot().busy).toBe(false);
+    expect(orchestrator.transcript).toHaveBeenCalledTimes(3);
+    session.dispose();
+  });
+
   it('discards a pending foreign session change and its queued failed run after a local replacement', async () => {
     const orchestrator = fakeOrchestrator();
     let finishSwitch!: (items: ChatTimelineItem[]) => void;

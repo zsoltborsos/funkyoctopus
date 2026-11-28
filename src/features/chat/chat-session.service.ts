@@ -168,8 +168,8 @@ export class ChatSession {
   private agentMessageId: string | null = null;
   /** Invalidates an in-flight replay baseline when the observed session changes. */
   private observationGeneration = 0;
-  /** Invalidates observation work and buffered failures when the conversation is replaced. */
-  private conversationGeneration = 0;
+  /** Invalidates queued observation work only on local replacement or disposal. */
+  private replacementEpoch = 0;
   /** Projection-only failures to append after their transcript reconciliation. */
   private readonly pendingAgentErrors: ChatMessage[] = [];
   /** Foreign ends whose transcript reconciliation is deferred behind a local send. */
@@ -213,7 +213,7 @@ export class ChatSession {
    */
   dispose(): void {
     this.closed = true;
-    this.conversationGeneration += 1;
+    this.replacementEpoch += 1;
     this.pendingAgentErrors.splice(0);
     this.stopFollowingTransport();
     this.observationGeneration += 1;
@@ -522,8 +522,10 @@ export class ChatSession {
     activeSessionPath: string | null,
     /** The turn event the switch is: `reset`, or a folder switch's landing, which keeps what queued for it. */
     event: TurnEvent = { type: 'reset' },
+    /** Observed switches preserve later work in the serialized observation queue. */
+    source: 'local' | 'observed' = 'local',
   ): void {
-    this.conversationGeneration += 1;
+    if (source === 'local') this.replacementEpoch += 1;
     this.pendingAgentErrors.splice(0);
     this.cancelStream?.();
     this.cancelStream = null;
@@ -608,10 +610,9 @@ export class ChatSession {
     baseline: ReadonlySet<string> | null | undefined,
   ): void {
     if (generation !== this.observationGeneration) return;
-    // Advance this stream's cursor only when its serialized session change lands.
-    // Events queued after that boundary belong to the replacement conversation;
-    // an explicit local load instead leaves this old stream's cursor stale.
-    const conversation = { generation: this.conversationGeneration };
+    // Foreign switches and the observers they open share this epoch: later queued
+    // events may split a turn across those streams. Only a local load invalidates them.
+    const replacementEpoch = this.replacementEpoch;
     this.cancelObserve = this.orchestrator.observe(
       {
         onChunk: (chunk) => {
@@ -652,7 +653,7 @@ export class ChatSession {
             });
           }
           this.observationWork = this.observationWork
-            .then(() => this.followSharedSession(chunk, conversation, ticket))
+            .then(() => this.followSharedSession(chunk, replacementEpoch, ticket))
             .catch(() => undefined);
         },
         onEnd: () => {
@@ -669,10 +670,10 @@ export class ChatSession {
       ChatChunk,
       { kind: 'session-changed' | 'turn-started' | 'turn-ended' | 'agent-chunk' }
     >,
-    conversation: { generation: number },
+    replacementEpoch: number,
     ticket?: TurnAttentionTicket | null,
   ): Promise<void> {
-    if (this.closed || conversation.generation !== this.conversationGeneration) return;
+    if (this.closed || replacementEpoch !== this.replacementEpoch) return;
     if (chunk.kind === 'turn-started') {
       this.dispatch({ type: 'foreign-started', origin: chunk.origin });
       return;
@@ -701,10 +702,9 @@ export class ChatSession {
     }
 
     const messages = await this.orchestrator.transcript();
-    if (this.closed || conversation.generation !== this.conversationGeneration) return;
+    if (this.closed || replacementEpoch !== this.replacementEpoch) return;
     if (chunk.kind === 'session-changed') {
-      this.load(messages, chunk.session?.path ?? null);
-      conversation.generation = this.conversationGeneration;
+      this.load(messages, chunk.session?.path ?? null, { type: 'reset' }, 'observed');
       this.set({
         ...this.snapshot,
         activeSession: chunk.session,
