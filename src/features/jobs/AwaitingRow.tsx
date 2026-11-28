@@ -120,10 +120,9 @@ export function AwaitingRow({ row, jobs, busy, onPlanApproved, onReworked }: {
     if (handOff.busy()) return;
     openingHandOff.current = true;
     setOpeningChat('origin');
-    setChatError(null);
     const ticket = generation.current;
     try {
-      await handOff.handOff({
+      const outcome = await handOff.handOff({
         // The tab holding the conversation is shown, or a new tab of its engine
         // opens it; opening adopts its effective cwd, not the worktree.
         to: { origin: originSession },
@@ -138,7 +137,10 @@ export function AwaitingRow({ row, jobs, busy, onPlanApproved, onReworked }: {
           return ticket === generation.current ? prompt : null;
         },
         stillWanted: () => ticket === generation.current,
+        // Clear an older error only once the service admitted this hand-off.
+        onAdmitted: () => { if (ticket === generation.current) setChatError(null); },
       });
+      if (outcome === 'busy') return;
     } catch (error) {
       if (ticket === generation.current) setChatError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -151,12 +153,16 @@ export function AwaitingRow({ row, jobs, busy, onPlanApproved, onReworked }: {
     if (handOff.busy()) return;
     openingHandOff.current = true;
     setOpeningChat('fresh');
-    setChatError(null);
     try {
       // A new tab in the worktree, so no tab's conversation is replaced: on the
       // engine of the chat the run came from, pi otherwise.
       const engine = (kind === 'fo' && originSession && sessionRefOf(originSession)?.engine) || 'pi';
-      await handOff.handOff({ to: { create: { kind: engine, root: row.worktree } }, prompt: getPrompt });
+      const outcome = await handOff.handOff({
+        to: { create: { kind: engine, root: row.worktree } },
+        prompt: getPrompt,
+        onAdmitted: () => setChatError(null),
+      });
+      if (outcome === 'busy') return;
     } catch (error) {
       setChatError(error instanceof Error ? error.message : String(error));
     } finally {

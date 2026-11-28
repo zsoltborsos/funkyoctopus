@@ -14,6 +14,8 @@ export interface HandOffRequest {
   /** The text, or a step that builds it under the lock. null means nothing to hand off. */
   prompt: string | (() => Promise<string | null>);
   focus?: boolean;
+  /** Runs once the lock is taken, before the prompt step: the hand-off is admitted. */
+  onAdmitted?: () => void;
   /** Checked after the tab is resolved and before composing; false abandons (AwaitingRow's ticket). */
   stillWanted?: () => boolean;
 }
@@ -58,6 +60,7 @@ export class PromptHandOff {
     try {
       const sink = this.sink;
       if (!sink) throw new Error('no composer is registered for prompt hand-offs');
+      request.onAdmitted?.();
       const prompt = typeof request.prompt === 'string' ? request.prompt : await request.prompt();
       if (prompt === null) return 'abandoned';
       const chatId = await this.resolve(request.to);

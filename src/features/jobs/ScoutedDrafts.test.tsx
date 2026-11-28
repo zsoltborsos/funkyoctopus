@@ -70,7 +70,8 @@ function setup(options: {
   const session = { send: vi.fn() };
   const tabs = { reviewNavigation: new ReviewNavigation(), reviewInOrigin: vi.fn(), create };
   container.registerInstance(CHAT_SESSIONS, tabs as never);
-  container.registerInstance(PROMPT_HAND_OFF, new PromptHandOff(tabs as never));
+  const handOff = new PromptHandOff(tabs as never);
+  container.registerInstance(PROMPT_HAND_OFF, handOff);
   container.registerInstance(CHAT_SESSION, session as never);
   const status = makeHelmraiserStatus();
   const probe = <ShellProbe {...(options.seedDraft !== undefined ? { seed: options.seedDraft } : {})} />;
@@ -92,7 +93,7 @@ function setup(options: {
       </ShellProvider>
     </ContainerProvider>,
   );
-  return { ...rendered, remount, session, container, status, drafts, queue, dropDraft, currentChat, create, tabs, onQueueSuccess };
+  return { ...rendered, remount, session, container, status, drafts, queue, dropDraft, currentChat, create, tabs, onQueueSuccess, handOff };
 }
 
 const row = (title: string): HTMLElement => screen.getByRole('article', { name: `Scouted draft: ${title}` });
@@ -446,6 +447,21 @@ describe('ScoutedDrafts', () => {
     await waitFor(() => expect(s.create).toHaveBeenCalledTimes(2));
     expect(within(failedRow).getByRole('alert')).toHaveTextContent('root denied');
     await act(async () => { release(); await Promise.resolve(); });
+  });
+
+  it('keeps a row error when the service refuses after admission', async () => {
+    const s = setup();
+    await screen.findByText('SCOUTED (2)');
+    const draftRow = row('Cache expensive status reads');
+    s.create.mockRejectedValueOnce(new Error('root denied'));
+    fireEvent.click(within(draftRow).getByRole('button', { name: 'DISCUSS' }));
+    expect(await within(draftRow).findByRole('alert')).toHaveTextContent('root denied');
+    vi.spyOn(s.handOff, 'busy').mockReturnValue(false);
+    vi.spyOn(s.handOff, 'handOff').mockResolvedValue('busy');
+    fireEvent.click(within(draftRow).getByRole('button', { name: 'DISCUSS' }));
+    await waitFor(() => expect(within(draftRow).getByRole('button', { name: 'DISCUSS' })).toBeEnabled());
+    expect(within(draftRow).getByRole('alert')).toHaveTextContent('root denied');
+    expect(s.create).toHaveBeenCalledOnce();
   });
 
   it('leaves the accepted discussion pending when a same-batch duplicate is refused', async () => {

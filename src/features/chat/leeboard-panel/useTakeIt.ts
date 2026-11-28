@@ -49,12 +49,12 @@ export function useTakeIt(): UseTakeIt {
     const mine = Symbol('take');
     action.current = mine;
     setPending(entry.id);
-    setError(null);
     void (async () => {
       try {
         const outcome = await handOff.handOff({
           to,
           focus: true,
+          onAdmitted: () => { if (action.current === mine) setError(null); },
           prompt: async () => {
             // The body is read under the lock, so the prompt carries what the entry says today.
             const shown = await leeboard.show(entry.id).catch(() => null);
@@ -78,10 +78,14 @@ export function useTakeIt(): UseTakeIt {
     const mine = Symbol('digest');
     action.current = mine;
     setPending('digest');
-    setError(null);
     void (async () => {
       try {
-        const outcome = await handOff.handOff({ to: { create: { kind, root: null } }, prompt: reviewPrompt(counts), focus: true });
+        const outcome = await handOff.handOff({
+          to: { create: { kind, root: null } },
+          prompt: reviewPrompt(counts),
+          focus: true,
+          onAdmitted: () => { if (action.current === mine) setError(null); },
+        });
         if (outcome === 'busy') return;
       } catch (e) {
         if (action.current === mine) setError(e instanceof Error ? e.message : String(e));

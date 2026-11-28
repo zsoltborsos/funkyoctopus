@@ -61,7 +61,8 @@ function setup(row: HelmraiserStatusAwaiting, exists = true, otherRows: Helmrais
     create: vi.fn().mockResolvedValue('main'),
   };
   container.registerInstance(CHAT_SESSIONS, tabs as never);
-  container.registerInstance(PROMPT_HAND_OFF, new PromptHandOff(tabs as never));
+  const handOff = new PromptHandOff(tabs as never);
+  container.registerInstance(PROMPT_HAND_OFF, handOff);
   container.registerInstance(WORKFLOW, workflow as never);
   function Rows({ rows }: { rows: HelmraiserStatusAwaiting[] }) {
     const { view } = useShell();
@@ -98,7 +99,7 @@ function setup(row: HelmraiserStatusAwaiting, exists = true, otherRows: Helmrais
   const tree = (next: HelmraiserStatusAwaiting) => <Scoped><ShellProvider><Rows rows={[next, ...otherRows]} /><Probe /><HandOffSink /></ShellProvider></Scoped>;
   const rendered = render(tree(row));
   return {
-    chatExists, session, tabs, workflow, jobs, onPlanApproved,
+    chatExists, session, tabs, handOff, workflow, jobs, onPlanApproved,
     rerender: (next: HelmraiserStatusAwaiting) => rendered.rerender(tree(next)),
     unmount: rendered.unmount,
     remount: () => render(tree(row)),
@@ -442,6 +443,18 @@ describe('discussion / review navigation', () => {
 });
 
 describe('shared review navigation', () => {
+  it('keeps the chat error when the service refuses after admission', async () => {
+    const s = setup(rowFor('plan'));
+    s.tabs.reviewInOrigin.mockRejectedValueOnce(new Error('open failed'));
+    await userEvent.click(await primary());
+    expect(await screen.findByRole('alert')).toHaveTextContent('open failed');
+    vi.spyOn(s.handOff, 'busy').mockReturnValue(false);
+    vi.spyOn(s.handOff, 'handOff').mockResolvedValue('busy');
+    await userEvent.click(await primary());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'REVIEW IN ITS CHAT' })).toBeEnabled());
+    expect(screen.getByRole('alert')).toHaveTextContent('open failed');
+  });
+
   it('keeps the chat error when a refused review hand-off is clicked', async () => {
     const second = { ...rowFor('plan'), run_id: 'other-run', origin: { ...origin, session: '/sessions/other.jsonl' } };
     const s = setup(rowFor('plan'), true, [second]);

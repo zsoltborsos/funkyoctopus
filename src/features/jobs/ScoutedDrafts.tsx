@@ -132,10 +132,16 @@ export function ScoutedDrafts({
     // Refuse before touching the row's state: a busy hand-off is a no-op.
     if (discussing.current.has(key) || handOff.busy()) return;
     discussing.current.add(key);
-    patchRow(key, { pending: true, error: null });
+    patchRow(key, { pending: true });
     try {
       // A new pi tab in the draft's project, so no tab's conversation is replaced.
-      await handOff.handOff({ to: { create: { kind: 'pi', root: draft.project } }, prompt: discussDraftPrompt(draft) });
+      const outcome = await handOff.handOff({
+        to: { create: { kind: 'pi', root: draft.project } },
+        prompt: discussDraftPrompt(draft),
+        // Clear an older error only once the service admitted this hand-off.
+        onAdmitted: () => patchRow(key, { error: null }),
+      });
+      if (outcome === 'busy') return;
     } catch (error) {
       patchRow(key, { error: errorText(error) });
     } finally {

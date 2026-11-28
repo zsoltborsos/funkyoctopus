@@ -118,7 +118,8 @@ function mount(
     create: vi.fn((_kind: EngineKind, _root: string | null) => Promise.resolve('n1')),
   };
   container.registerInstance(CHAT_SESSIONS, tabs as unknown as ChatSessions);
-  container.registerInstance(PROMPT_HAND_OFF, new PromptHandOff(tabs as never));
+  const handOff = new PromptHandOff(tabs as never);
+  container.registerInstance(PROMPT_HAND_OFF, handOff);
   const emit = (event: ChatLiveActivity) => activity.forEach((listener) => listener(event));
   // The composer, as far as the panel writes to it: what it was handed, never a send.
   const composed: { text: string; chatId: string | undefined; options: { focus?: boolean; append?: boolean } | undefined }[] = [];
@@ -193,7 +194,7 @@ function mount(
   const spine = () => screen.getByRole('navigation', { name: 'Leeboard' });
   const pane = () => screen.getByRole('complementary', { name: 'Leeboard detail' });
   const open = (label: string) => userEvent.click(within(spine()).getByRole('button', { name: label }));
-  return { asked, readReview, spine, pane, open, moveTo, moveSession, tabs, emit, composed, send };
+  return { asked, readReview, spine, pane, open, moveTo, moveSession, tabs, emit, composed, send, handOff };
 }
 
 describe('LeeboardPanel: the spine', () => {
@@ -599,6 +600,8 @@ describe('LeeboardPanel: take it (T3 L5)', () => {
     await open('Inbox');
     const take = await within(pane()).findByRole('button', { name: 'take it' });
     act(() => { fireEvent.click(take); fireEvent.click(take); });
+    // Let the refused call's async tail run before checking the accepted label.
+    await act(async () => { await Promise.resolve(); });
     const taking = within(pane()).getByRole('button', { name: 'taking…' });
     expect(taking).toBeDisabled();
     expect(within(pane()).queryByRole('button', { name: 'take it' })).toBeNull();
@@ -609,6 +612,21 @@ describe('LeeboardPanel: take it (T3 L5)', () => {
     });
     await waitFor(() => expect(composed).toHaveLength(1));
     expect(within(pane()).queryByRole('button', { name: 'taking…' })).toBeNull();
+  });
+
+  it('keeps the panel error when the service refuses after admission', async () => {
+    const { open, pane, tabs, handOff } = mount(undefined, DIGEST);
+    tabs.create.mockRejectedValueOnce(new Error('tab limit reached'));
+    await open('Digest');
+    await userEvent.click(await within(pane()).findByRole('button', { name: 'review with an agent ▾' }));
+    await userEvent.click(within(pane()).getByRole('menuitem', { name: /Claude tab/ }));
+    expect(await within(pane()).findByRole('alert')).toHaveTextContent('could not open review — tab limit reached');
+    vi.spyOn(handOff, 'busy').mockReturnValue(false);
+    vi.spyOn(handOff, 'handOff').mockResolvedValue('busy');
+    await open('Inbox');
+    await userEvent.click(await within(pane()).findByRole('button', { name: 'take it' }));
+    await waitFor(() => expect(within(pane()).queryByRole('button', { name: 'taking…' })).toBeNull());
+    expect(within(pane()).getByRole('alert')).toHaveTextContent('could not take it — tab limit reached');
   });
 
   it('take it waits for the review lock', async () => {
