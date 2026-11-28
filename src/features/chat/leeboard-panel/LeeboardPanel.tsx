@@ -459,7 +459,7 @@ function OpenTabMenu({
   label: string;
   disabled: boolean;
   pending: boolean;
-  onPick: (kind: EngineKind) => void;
+  onPick: (kind: EngineKind) => boolean;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
@@ -482,8 +482,8 @@ function OpenTabMenu({
               role="menuitem"
               disabled={disabled}
               onClick={() => {
-                setMenuOpen(false);
-                onPick(kind);
+                // A refused pick leaves the picker open, so the choice is still there.
+                if (onPick(kind)) setMenuOpen(false);
               }}
               className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left font-mono text-sm text-text hover:bg-accent-soft disabled:opacity-50"
             >

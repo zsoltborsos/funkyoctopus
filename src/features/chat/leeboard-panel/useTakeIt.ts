@@ -14,14 +14,14 @@ export interface UseTakeIt {
   /** Another hand-off holds the window's review lock: every route waits. */
   waiting: boolean;
   error: string | null;
-  /** Prefill this tab's composer. */
-  take: (entry: LeeboardEntry) => void;
-  /** Show the open tab the entry belongs in, and prefill its composer. */
-  goTo: (entry: LeeboardEntry, chatId: string) => void;
-  /** Open a tab of `kind` in the project's folder, and prefill its composer. */
-  openTab: (entry: LeeboardEntry, project: string, folder: string, kind: EngineKind) => void;
-  /** Open a global tab for an owner digest review, and prefill its composer. */
-  reviewDigest: (counts: { new: number; changed: number; closed: number }, kind: EngineKind) => void;
+  /** Prefill this tab's composer; true when the hand-off was admitted. */
+  take: (entry: LeeboardEntry) => boolean;
+  /** Show the open tab the entry belongs in, and prefill its composer; true when admitted. */
+  goTo: (entry: LeeboardEntry, chatId: string) => boolean;
+  /** Open a tab of `kind` in the project's folder, and prefill its composer; true when admitted. */
+  openTab: (entry: LeeboardEntry, project: string, folder: string, kind: EngineKind) => boolean;
+  /** Open a global tab for an owner digest review, and prefill its composer; true when admitted. */
+  reviewDigest: (counts: { new: number; changed: number; closed: number }, kind: EngineKind) => boolean;
 }
 
 /**
@@ -43,18 +43,22 @@ export function useTakeIt(): UseTakeIt {
   const action = useRef<symbol | null>(null);
   const waiting = useSyncExternalStore(tabs.reviewNavigation.subscribe, tabs.reviewNavigation.isPending);
 
-  const route = (entry: LeeboardEntry, to: HandOffTarget): void => {
+  const route = (entry: LeeboardEntry, to: HandOffTarget): boolean => {
     // Refuse before touching the panel's own state: a busy hand-off is a no-op.
-    if (pending || handOff.busy()) return;
+    if (pending || handOff.busy()) return false;
     const mine = Symbol('take');
-    action.current = mine;
-    setPending(entry.id);
+    let admitted = false;
     void (async () => {
       try {
         const outcome = await handOff.handOff({
           to,
           focus: true,
-          onAdmitted: () => { if (action.current === mine) setError(null); },
+          onAdmitted: () => {
+            admitted = true;
+            action.current = mine;
+            setPending(entry.id);
+            setError(null);
+          },
           prompt: async () => {
             // The body is read under the lock, so the prompt carries what the entry says today.
             const shown = await leeboard.show(entry.id).catch(() => null);
@@ -71,20 +75,25 @@ export function useTakeIt(): UseTakeIt {
         }
       }
     })();
+    return admitted;
   };
 
   const reviewDigest: UseTakeIt['reviewDigest'] = (counts, kind) => {
-    if (pending || handOff.busy()) return;
+    if (pending || handOff.busy()) return false;
     const mine = Symbol('digest');
-    action.current = mine;
-    setPending('digest');
+    let admitted = false;
     void (async () => {
       try {
         const outcome = await handOff.handOff({
           to: { create: { kind, root: null } },
           prompt: reviewPrompt(counts),
           focus: true,
-          onAdmitted: () => { if (action.current === mine) setError(null); },
+          onAdmitted: () => {
+            admitted = true;
+            action.current = mine;
+            setPending('digest');
+            setError(null);
+          },
         });
         if (outcome === 'busy') return;
       } catch (e) {
@@ -96,6 +105,7 @@ export function useTakeIt(): UseTakeIt {
         }
       }
     })();
+    return admitted;
   };
 
   return {

@@ -317,6 +317,23 @@ describe('LeeboardPanel: content', () => {
     await waitFor(() => expect(items[0]).toBeEnabled());
   });
 
+  it('keeps the engine picker open when the pick is refused', async () => {
+    const { open, pane, tabs, composed } = mount(undefined, DIGEST);
+    await open('Digest');
+    await userEvent.click(await within(pane()).findByRole('button', { name: 'review with an agent ▾' }));
+    const menu = within(pane()).getByRole('menu', { name: 'review with an agent' });
+    let release: (() => void) | null = null;
+    // The pick is clicked before the lock's disabled state has rendered.
+    act(() => {
+      release = tabs.reviewNavigation.tryAcquire();
+      fireEvent.click(within(menu).getByRole('menuitem', { name: /pi tab/ }));
+    });
+    expect(within(pane()).getByRole('menu', { name: 'review with an agent' })).toBeInTheDocument();
+    expect(composed).toEqual([]);
+    expect(tabs.create).not.toHaveBeenCalled();
+    act(() => { release?.(); });
+  });
+
   it('shows a failed review opening and clears the error on a successful retry', async () => {
     const { open, pane, tabs, composed, send } = mount(undefined, DIGEST);
     tabs.create.mockRejectedValueOnce(new Error('tab limit reached'));
@@ -612,6 +629,30 @@ describe('LeeboardPanel: take it (T3 L5)', () => {
     });
     await waitFor(() => expect(composed).toHaveLength(1));
     expect(within(pane()).queryByRole('button', { name: 'taking…' })).toBeNull();
+  });
+
+  it("keeps the first take's label when the service refuses a duplicate", async () => {
+    const { promise, resolve } = deferred<LeeboardShowResult>();
+    const { open, pane, handOff, composed } = mount([{ brief: FULL }], NO_REVIEW, () => promise);
+    await open('Inbox');
+    const take = await within(pane()).findByRole('button', { name: 'take it' });
+    const realHandOff = handOff.handOff;
+    let calls = 0;
+    // The duplicate passes the live-lock precheck; the service's own backstop refuses it.
+    vi.spyOn(handOff, 'busy').mockReturnValue(false);
+    vi.spyOn(handOff, 'handOff').mockImplementation((request) => {
+      calls += 1;
+      return calls === 1 ? realHandOff(request) : Promise.resolve('busy');
+    });
+    act(() => { fireEvent.click(take); fireEvent.click(take); });
+    await act(async () => { await Promise.resolve(); });
+    expect(within(pane()).getByRole('button', { name: 'taking…' })).toBeDisabled();
+    expect(composed).toEqual([]);
+    await act(async () => {
+      resolve({ entry: { ...FULL.inbox[0]!, body: 'Build the panel.' } });
+      await promise;
+    });
+    await waitFor(() => expect(composed).toHaveLength(1));
   });
 
   it('keeps the panel error when the service refuses after admission', async () => {
