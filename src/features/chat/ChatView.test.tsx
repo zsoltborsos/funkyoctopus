@@ -25,6 +25,8 @@ import { CHAT_ORCHESTRATOR, ChatOrchestrator } from './chat-orchestrator.client.
 import { CHAT_SESSION, ChatSession } from './chat-session.service.ts';
 import { CHAT_SESSIONS, ChatSessions } from './chat-sessions.service.ts';
 import { ChatView } from './ChatView.tsx';
+import { HandOffSink } from './HandOffSink.tsx';
+import { PROMPT_HAND_OFF, PromptHandOff } from './prompt-hand-off.service.ts';
 import { INPUT_HISTORY, InputHistoryService } from './input-history.ts';
 import { MODELS, ModelsClient } from './models.client.ts';
 import { LEEBOARD, LeeboardClient } from './leeboard-panel/leeboard.client.ts';
@@ -239,12 +241,14 @@ function setup(sidecar = new FakeSidecar(), storage = new MemoryStorageAdapter()
     [tabModels, identities],
   );
   root.registerInstance(CHAT_SESSIONS, tabs);
+  root.registerInstance(PROMPT_HAND_OFF, new PromptHandOff(tabs));
   const { unmount } = render(
     <ContainerProvider container={root}>
       <ActiveChatScope>
         <ShellProvider>
           <Toggle>
             <ChatView />
+            <HandOffSink />
           </Toggle>
         </ShellProvider>
       </ActiveChatScope>

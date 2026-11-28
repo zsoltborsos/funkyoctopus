@@ -294,7 +294,7 @@ function InboxTab({
   takeIt: UseTakeIt;
   onOpen: (id: string) => void;
 }) {
-  const busy = takeIt.pending !== null;
+  const busy = takeIt.pending !== null || takeIt.waiting;
   // A request this tab asked is listed once, under "Asked from this tab", with its routing there.
   const elsewhere = inbox.elsewhere.filter((row) => !asked?.some((request) => request.id === row.id));
   return (
@@ -639,7 +639,7 @@ function DigestTab({
           <div className="shrink-0">
             <OpenTabMenu
               label="review with an agent"
-              disabled={takeIt.pending !== null}
+              disabled={takeIt.pending !== null || takeIt.waiting}
               pending={takeIt.pending === 'digest'}
               onPick={(kind) => takeIt.reviewDigest(counts, kind)}
             />

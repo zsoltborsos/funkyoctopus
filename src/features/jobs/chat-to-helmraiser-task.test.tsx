@@ -10,6 +10,8 @@ import { ShellProvider } from '@core/shell/ShellProvider.tsx';
 import { CHAT_ORCHESTRATOR, ChatOrchestrator } from '@features/chat/chat-orchestrator.client.ts';
 import { CHAT_SESSION, ChatSession } from '@features/chat/chat-session.service.ts';
 import { CHAT_SESSIONS, ReviewNavigation } from '@features/chat/chat-sessions.service.ts';
+import { HandOffSink } from '@features/chat/HandOffSink.tsx';
+import { PROMPT_HAND_OFF, PromptHandOff } from '@features/chat/prompt-hand-off.service.ts';
 import { TAB_IDENTITIES, TAB_IDENTITY } from '@features/chat/tab-identity.ts';
 import { tabIdentityFor } from '../../test/tab-identity.ts';
 import { TAB_MODEL, TabModels } from '@features/chat/tab-models.ts';
@@ -105,6 +107,7 @@ async function setup(
   container.registerInstance(CHAT_ORCHESTRATOR, orchestrator);
   container.registerInstance(CHAT_SESSION, chatSession);
   container.registerInstance(CHAT_SESSIONS, { reviewNavigation: new ReviewNavigation(), reviewInOrigin: vi.fn(), create: vi.fn() } as never);
+  container.registerInstance(PROMPT_HAND_OFF, new PromptHandOff(container.resolve(CHAT_SESSIONS)));
   const { identities, identity } = tabIdentityFor('main');
   container.registerInstance(TAB_IDENTITY, identity);
   container.registerInstance(TAB_IDENTITIES, identities);
@@ -117,7 +120,7 @@ async function setup(
   container.registerInstance(WORKFLOW, workflow as never);
   render(
     <ContainerProvider container={container}>
-      <ShellProvider><JobsPanel /></ShellProvider>
+      <ShellProvider><JobsPanel /><HandOffSink /></ShellProvider>
     </ContainerProvider>,
   );
   await waitFor(() => expect(screen.getByRole('button', { name: 'NEW TASK' })).toBeEnabled());

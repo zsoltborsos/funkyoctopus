@@ -10,6 +10,8 @@ import { useShell } from '@core/shell/useShell.ts';
 import { CHAT_ORCHESTRATOR } from '@features/chat/chat-orchestrator.client.ts';
 import { CHAT_SESSION } from '@features/chat/chat-session.service.ts';
 import { CHAT_SESSIONS, ReviewNavigation } from '@features/chat/chat-sessions.service.ts';
+import { HandOffSink } from '@features/chat/HandOffSink.tsx';
+import { PROMPT_HAND_OFF, PromptHandOff } from '@features/chat/prompt-hand-off.service.ts';
 import { WORKFLOW } from './workflow.client.ts';
 import type { JobsApi } from './useJobs.ts';
 import { AwaitingRow } from './AwaitingRow.tsx';
@@ -59,6 +61,7 @@ function setup(row: HelmraiserStatusAwaiting, exists = true, otherRows: Helmrais
     create: vi.fn().mockResolvedValue('main'),
   };
   container.registerInstance(CHAT_SESSIONS, tabs as never);
+  container.registerInstance(PROMPT_HAND_OFF, new PromptHandOff(tabs as never));
   container.registerInstance(WORKFLOW, workflow as never);
   function Rows({ rows }: { rows: HelmraiserStatusAwaiting[] }) {
     const { view } = useShell();
@@ -92,7 +95,7 @@ function setup(row: HelmraiserStatusAwaiting, exists = true, otherRows: Helmrais
       return 'main';
     });
   }
-  const tree = (next: HelmraiserStatusAwaiting) => <Scoped><ShellProvider><Rows rows={[next, ...otherRows]} /><Probe /></ShellProvider></Scoped>;
+  const tree = (next: HelmraiserStatusAwaiting) => <Scoped><ShellProvider><Rows rows={[next, ...otherRows]} /><Probe /><HandOffSink /></ShellProvider></Scoped>;
   const rendered = render(tree(row));
   return {
     chatExists, session, tabs, workflow, jobs, onPlanApproved,
@@ -335,6 +338,14 @@ describe('defensive scope metadata parsing', () => {
 });
 
 describe('discussion / review navigation', () => {
+  it('appends a hand-off to an unsent draft instead of replacing it', async () => {
+    const s = setup(rowFor('plan'));
+    await userEvent.click(await primary());
+    await waitFor(() => expect(screen.getByLabelText('draft').textContent).toBe(`owner draft\n\n${promptFor('plan')}`));
+    expect(s.tabs.reviewInOrigin).toHaveBeenCalledExactlyOnceWith(origin.session);
+    expect(screen.getByLabelText('view')).toHaveTextContent('chat');
+  });
+
   it.each([
     ['discussion', 'origin', 'create'], ['discussion', 'fresh', 'create'],
     ['review', 'origin', 'open'], ['review', 'fresh', 'create'],
@@ -367,7 +378,7 @@ describe('discussion / review navigation', () => {
     fireEvent.click(second);
     await act(async () => { release(); await Promise.resolve(); });
     const expected = winner === 'discussion' ? discussionPrompt : promptFor('plan');
-    await waitFor(() => expect(screen.getByLabelText('draft').textContent).toBe(expected));
+    await waitFor(() => expect(screen.getByLabelText('draft').textContent).toBe(`owner draft\n\n${expected}`));
     expect(currentPath).toBe(winner === 'review' && reviewAction === 'origin' ? origin.session : '/sessions/fresh.jsonl');
     // A fresh chat is a new pi tab in the folder: no tab's conversation is replaced.
     expect(s.tabs.create).toHaveBeenCalledTimes(winner === 'review' && reviewAction === 'origin' ? 0 : 1);
@@ -402,7 +413,7 @@ describe('discussion / review navigation', () => {
     expect(discuss).toBeEnabled();
     expect(screen.getByLabelText('draft').textContent).toBe('owner draft');
     fireEvent.click(discuss);
-    await waitFor(() => expect(screen.getByLabelText('draft').textContent).toBe(discussionPrompt));
+    await waitFor(() => expect(screen.getByLabelText('draft').textContent).toBe(`owner draft\n\n${discussionPrompt}`));
     expect(s.tabs.create).toHaveBeenLastCalledWith('pi', draft.project);
     noDecisions(s);
   });
@@ -425,7 +436,7 @@ describe('discussion / review navigation', () => {
     expect(s.tabs.reviewNavigation.isPending()).toBe(false);
     expect(discuss).toBeEnabled();
     fireEvent.click(discuss);
-    await waitFor(() => expect(screen.getByLabelText('draft').textContent).toBe(discussionPrompt));
+    await waitFor(() => expect(screen.getByLabelText('draft').textContent).toBe(`owner draft\n\n${discussionPrompt}`));
     noDecisions(s);
   });
 });
@@ -451,7 +462,7 @@ describe('shared review navigation', () => {
     // An already-issued second open can still switch the session after Jobs unmounts.
     await act(async () => { releases.get(second.origin.session)?.(); await Promise.resolve(); });
     expect(currentPath).toBe(origin.session);
-    expect(screen.getByLabelText('draft').textContent).toBe(promptFor(pending));
+    expect(screen.getByLabelText('draft').textContent).toBe(`owner draft\n\n${promptFor(pending)}`);
     expect(s.tabs.reviewInOrigin).toHaveBeenCalledExactlyOnceWith(origin.session);
     expect(s.tabs.create).not.toHaveBeenCalled();
     noDecisions(s);
@@ -473,7 +484,7 @@ describe('shared review navigation', () => {
     expect(secondButton).toBeDisabled();
     expect(s.tabs.reviewNavigation.isPending()).toBe(true);
     await act(async () => { release(); await Promise.resolve(); });
-    await waitFor(() => expect(screen.getByLabelText('draft').textContent).toBe(promptFor('plan')));
+    await waitFor(() => expect(screen.getByLabelText('draft').textContent).toBe(`owner draft\n\n${promptFor('plan')}`));
     expect(s.tabs.reviewInOrigin).toHaveBeenCalledTimes(firstAction === 'origin' ? 1 : 0);
     expect(s.tabs.create).toHaveBeenCalledTimes(firstAction === 'fresh' ? 1 : 0);
     expect(s.tabs.reviewNavigation.isPending()).toBe(false);

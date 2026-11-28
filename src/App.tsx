@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { clsx } from 'clsx';
 import { ChatView } from '@features/chat/ChatView.tsx';
+import { HandOffSink } from '@features/chat/HandOffSink.tsx';
 import { JobsPanel } from '@features/jobs/JobsPanel.tsx';
 import { PromptsPanel } from '@features/prompts/PromptsPanel.tsx';
 import { SettingsPanel } from '@features/settings/SettingsPanel.tsx';
@@ -66,6 +67,7 @@ export function App() {
 
       <StatusBar />
       <QuickSwitcher />
+      <HandOffSink />
     </div>
   );
 }

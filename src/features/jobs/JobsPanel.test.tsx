@@ -12,6 +12,8 @@ import { useShell } from '@core/shell/useShell.ts';
 import { CHAT_ORCHESTRATOR } from '@features/chat/chat-orchestrator.client.ts';
 import { CHAT_SESSION } from '@features/chat/chat-session.service.ts';
 import { CHAT_SESSIONS, ReviewNavigation } from '@features/chat/chat-sessions.service.ts';
+import { HandOffSink } from '@features/chat/HandOffSink.tsx';
+import { PROMPT_HAND_OFF, PromptHandOff } from '@features/chat/prompt-hand-off.service.ts';
 import { TAB_IDENTITIES, TAB_IDENTITY } from '@features/chat/tab-identity.ts';
 import { tabIdentityFor } from '../../test/tab-identity.ts';
 import { TAB_MODEL, TabModels } from '@features/chat/tab-models.ts';
@@ -148,6 +150,7 @@ function renderPanel(
   container.registerInstance(CHAT_ORCHESTRATOR, orchestrator as never);
   container.registerInstance(CHAT_SESSION, chatSession as never);
   container.registerInstance(CHAT_SESSIONS, tabs as never);
+  container.registerInstance(PROMPT_HAND_OFF, new PromptHandOff(tabs as never));
   container.registerInstance(TAB_MODEL, new TabModels(new MemoryStorageAdapter()).forTab('main', () => 'pi'));
   container.registerInstance(TAB_IDENTITY, identity);
   container.registerInstance(TAB_IDENTITIES, identities);
@@ -155,7 +158,7 @@ function renderPanel(
   container.registerInstance(TRANSPORT, { getState: () => 'open', subscribe: () => () => undefined } as never);
   const rendered = render(
     <ContainerProvider container={container}>
-      <ShellProvider><JobsPanel /><ShellProbe /></ShellProvider>
+      <ShellProvider><JobsPanel /><ShellProbe /><HandOffSink /></ShellProvider>
     </ContainerProvider>,
   );
   return { abort, plan, runReview, approve, reject, startWorker, stopWorker, pause, resume, refresh, report: workflow.report, stats: workflow.stats, draft, drafts, dropDraft, queueRemove, log, retry, rework, propose, queue: queueTask, orchestrator, currentChat, preferences, create, chatSession, container, rerender: rendered.rerender };
@@ -808,7 +811,7 @@ describe('JobsPanel', () => {
     other.registerInstance(TAB_IDENTITY, tabIdentityFor('b').identity);
     rerender(
       <ContainerProvider container={other}>
-        <ShellProvider><JobsPanel /><ShellProbe /></ShellProvider>
+        <ShellProvider><JobsPanel /><ShellProbe /><HandOffSink /></ShellProvider>
       </ContainerProvider>,
     );
     expect(screen.getByText('reads “untitled chat”')).toBeInTheDocument();

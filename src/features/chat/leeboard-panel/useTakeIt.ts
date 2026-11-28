@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { useService } from '@core/container/useService.ts';
-import { useShell } from '@core/shell/useShell.ts';
 import type { EngineKind, LeeboardEntry } from '@shared/transport/protocol.ts';
 import { CHAT_SESSIONS } from '../chat-sessions.service.ts';
+import { PROMPT_HAND_OFF, type HandOffTarget } from '../prompt-hand-off.service.ts';
 import { LEEBOARD } from './leeboard.client.ts';
 import { reviewPrompt, takePrompt } from './take-prompt.ts';
 
@@ -11,6 +11,8 @@ export interface UseTakeIt {
   chatId: string;
   /** The entry id or 'digest' being routed; one action at a time. */
   pending: string | null;
+  /** Another hand-off holds the window's review lock: every route waits. */
+  waiting: boolean;
   error: string | null;
   /** Prefill this tab's composer. */
   take: (entry: LeeboardEntry) => void;
@@ -26,25 +28,34 @@ export interface UseTakeIt {
  * "Take it" (T3 L5): put an entry's prompt, unsent and focused, into the
  * composer of the tab that should work on it. Never sends: the owner reads it
  * and presses Enter (decision 12). Leeboard keeps the entry; FO stores nothing.
+ *
+ * The hand-off service holds the window's review lock, so a take-it can no
+ * longer race a Helmraiser review into the same or another tab; while another
+ * hand-off holds it, every route here waits disabled.
  */
 export function useTakeIt(): UseTakeIt {
   const leeboard = useService(LEEBOARD);
   const tabs = useService(CHAT_SESSIONS);
-  const { composeInChat } = useShell();
+  const handOff = useService(PROMPT_HAND_OFF);
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const waiting = useSyncExternalStore(tabs.reviewNavigation.subscribe, tabs.reviewNavigation.isPending);
 
-  const route = (entry: LeeboardEntry, toTab: () => string | Promise<string>): void => {
+  const route = (entry: LeeboardEntry, to: HandOffTarget): void => {
     if (pending) return;
     setPending(entry.id);
     setError(null);
     void (async () => {
       try {
-        // The body is read now, so the prompt carries what the entry says today.
-        const shown = await leeboard.show(entry.id).catch(() => null);
-        const prompt = takePrompt(entry, shown?.entry?.body ?? null);
-        // After whatever that tab's composer already holds: a draft there is never lost.
-        composeInChat(prompt, await toTab(), { focus: true, append: true });
+        await handOff.handOff({
+          to,
+          focus: true,
+          prompt: async () => {
+            // The body is read under the lock, so the prompt carries what the entry says today.
+            const shown = await leeboard.show(entry.id).catch(() => null);
+            return takePrompt(entry, shown?.entry?.body ?? null);
+          },
+        });
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
       } finally {
@@ -59,8 +70,7 @@ export function useTakeIt(): UseTakeIt {
     setError(null);
     void (async () => {
       try {
-        const prompt = reviewPrompt(counts);
-        composeInChat(prompt, await tabs.create(kind, null), { focus: true, append: true });
+        await handOff.handOff({ to: { create: { kind, root: null } }, prompt: reviewPrompt(counts), focus: true });
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
       } finally {
@@ -72,16 +82,13 @@ export function useTakeIt(): UseTakeIt {
   return {
     chatId: leeboard.chatId,
     pending,
+    waiting,
     error,
     reviewDigest,
-    take: (entry) => route(entry, () => leeboard.chatId),
-    goTo: (entry, chatId) =>
-      route(entry, () => {
-        if (!tabs.activate(chatId)) throw new Error('that tab is no longer open');
-        return chatId;
-      }),
+    take: (entry) => route(entry, { tab: leeboard.chatId }),
+    goTo: (entry, chatId) => route(entry, { show: chatId }),
     openTab: (entry, _project, folder, kind) =>
       // The new tab keeps the project's folder as its own.
-      route(entry, () => tabs.create(kind, folder)),
+      route(entry, { create: { kind, root: folder } }),
   };
 }

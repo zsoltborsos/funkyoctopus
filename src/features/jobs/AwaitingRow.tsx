@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { sessionRefOf, type HelmraiserReworkResult, type HelmraiserRunReview, type HelmraiserStatusAwaiting } from '@shared/transport/protocol.ts';
 import { useService } from '@core/container/useService.ts';
-import { useShell } from '@core/shell/useShell.ts';
 import { CHAT_SESSIONS } from '@features/chat/chat-sessions.service.ts';
+import { PROMPT_HAND_OFF } from '@features/chat/prompt-hand-off.service.ts';
 import { CHAT_ORCHESTRATOR } from '@features/chat/chat-orchestrator.client.ts';
 import { WORKFLOW } from './workflow.client.ts';
 import type { JobsApi } from './useJobs.ts';
@@ -59,7 +59,7 @@ export function AwaitingRow({ row, jobs, busy, onPlanApproved, onReworked }: {
   const reviewNavigationPending = useSyncExternalStore(navigation.subscribe, navigation.isPending);
   const orchestrator = useService(CHAT_ORCHESTRATOR);
   const workflow = useService(WORKFLOW);
-  const { composeInChat } = useShell();
+  const handOff = useService(PROMPT_HAND_OFF);
   const [confirmingReject, setConfirmingReject] = useState(false);
   const [confirmingRework, setConfirmingRework] = useState(false);
   const [roundsOpen, setRoundsOpen] = useState(false);
@@ -73,6 +73,9 @@ export function AwaitingRow({ row, jobs, busy, onPlanApproved, onReworked }: {
   const [reviewFailed, setReviewFailed] = useState(false);
   const [openingChat, setOpeningChat] = useState<'origin' | 'fresh' | null>(null);
   const generation = useRef(0);
+  // This row's own hand-off, held synchronously so a same-batch second click
+  // cannot clear the first one's opening state (the service refuses it anyway).
+  const openingHandOff = useRef(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const kind = row.origin?.kind;
   const originSession = row.origin?.session;
@@ -112,50 +115,50 @@ export function AwaitingRow({ row, jobs, busy, onPlanApproved, onReworked }: {
     return reviewPrompt(row, taskPath, plan?.path);
   };
   const reviewInOriginChat = async () => {
-    if (busy || !originAvailable || kind !== 'fo' || !originSession) return;
-    const release = navigation.tryAcquire();
-    if (!release) return;
+    if (busy || openingHandOff.current || !originAvailable || kind !== 'fo' || !originSession) return;
+    openingHandOff.current = true;
     setOpeningChat('origin');
     setChatError(null);
     const ticket = generation.current;
     try {
-      const { exists } = await orchestrator.chatExists(originSession).catch((error: unknown) => {
-        if (ticket === generation.current) setAvailableOrigin(null);
-        throw error;
+      await handOff.handOff({
+        // The tab holding the conversation is shown, or a new tab of its engine
+        // opens it; opening adopts its effective cwd, not the worktree.
+        to: { origin: originSession },
+        prompt: async () => {
+          const { exists } = await orchestrator.chatExists(originSession).catch((error: unknown) => {
+            if (ticket === generation.current) setAvailableOrigin(null);
+            throw error;
+          });
+          if (ticket !== generation.current) return null;
+          if (!exists) { setAvailableOrigin(null); return null; }
+          const prompt = await getPrompt();
+          return ticket === generation.current ? prompt : null;
+        },
+        stillWanted: () => ticket === generation.current,
       });
-      if (ticket !== generation.current) return;
-      if (!exists) { setAvailableOrigin(null); return; }
-      const prompt = await getPrompt();
-      if (ticket !== generation.current) return;
-      // The tab holding the conversation is shown, or a new tab of its engine
-      // opens it; opening adopts its effective cwd, not the worktree.
-      const shown = await chatTabs.reviewInOrigin(originSession);
-      if (ticket === generation.current) composeInChat(prompt, shown);
     } catch (error) {
       if (ticket === generation.current) setChatError(error instanceof Error ? error.message : String(error));
     } finally {
+      openingHandOff.current = false;
       setOpeningChat(null);
-      release();
     }
   };
   const openRunInChat = async () => {
-    if (busy || !row.worktree) return;
-    const release = navigation.tryAcquire();
-    if (!release) return;
+    if (busy || openingHandOff.current || !row.worktree) return;
+    openingHandOff.current = true;
     setOpeningChat('fresh');
     setChatError(null);
     try {
-      const prompt = await getPrompt();
       // A new tab in the worktree, so no tab's conversation is replaced: on the
       // engine of the chat the run came from, pi otherwise.
       const engine = (kind === 'fo' && originSession && sessionRefOf(originSession)?.engine) || 'pi';
-      const opened = await chatTabs.create(engine, row.worktree);
-      composeInChat(prompt, opened);
+      await handOff.handOff({ to: { create: { kind: engine, root: row.worktree } }, prompt: getPrompt });
     } catch (error) {
       setChatError(error instanceof Error ? error.message : String(error));
     } finally {
+      openingHandOff.current = false;
       setOpeningChat(null);
-      release();
     }
   };
   const disabled = busy || reviewNavigationPending || openingChat !== null;

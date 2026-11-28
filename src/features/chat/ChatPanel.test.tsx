@@ -32,7 +32,9 @@ import { MODELS, type ModelsClient } from './models.client.ts';
 import { TAB_MODEL, TabModels } from './tab-models.ts';
 import { TAB_IDENTITIES, TAB_IDENTITY } from './tab-identity.ts';
 import { tabIdentityFor } from '../../test/tab-identity.ts';
-import { CHAT_SESSIONS, type ChatSessions } from './chat-sessions.service.ts';
+import { CHAT_SESSIONS, ReviewNavigation, type ChatSessions } from './chat-sessions.service.ts';
+import { HandOffSink } from './HandOffSink.tsx';
+import { PROMPT_HAND_OFF, PromptHandOff } from './prompt-hand-off.service.ts';
 import { LEEBOARD, type LeeboardClient } from './leeboard-panel/leeboard.client.ts';
 import { ChatPanel } from './ChatPanel.tsx';
 import { AWAY_DIGEST, type AwayDigest } from './away-digest.ts';
@@ -187,7 +189,9 @@ function renderChat(
   container.registerInstance(TAB_IDENTITY, identity);
   container.registerInstance(TAB_IDENTITIES, identities);
   // The window's tabs, as far as the Leeboard panel listens: no turn ends here unless a test says so.
-  container.registerInstance(CHAT_SESSIONS, { subscribeActivity: () => () => undefined } as unknown as ChatSessions);
+  const tabs = { subscribeActivity: () => () => undefined, reviewNavigation: new ReviewNavigation() };
+  container.registerInstance(CHAT_SESSIONS, tabs as unknown as ChatSessions);
+  container.registerInstance(PROMPT_HAND_OFF, new PromptHandOff(tabs as never));
   container.registerInstance(MODELS, {
     list: listModels,
   } as unknown as ModelsClient);
@@ -213,6 +217,7 @@ function renderChat(
     <ContainerProvider container={container}>
       <ShellProvider>
         <ChatPanel />
+        <HandOffSink />
       </ShellProvider>
     </ContainerProvider>
   );

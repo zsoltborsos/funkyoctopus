@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useEffect } from 'react';
 import { describe, expect, it, vi, type Mock } from 'vitest';
 import type { HelmraiserScoutedDraft } from '@shared/transport/protocol.ts';
 import { Container } from '@core/container/container.ts';
@@ -9,6 +10,8 @@ import { useShell } from '@core/shell/useShell.ts';
 import { CHAT_ORCHESTRATOR } from '@features/chat/chat-orchestrator.client.ts';
 import { CHAT_SESSION } from '@features/chat/chat-session.service.ts';
 import { CHAT_SESSIONS, ReviewNavigation, type ChatSessions } from '@features/chat/chat-sessions.service.ts';
+import { HandOffSink } from '@features/chat/HandOffSink.tsx';
+import { PROMPT_HAND_OFF, PromptHandOff } from '@features/chat/prompt-hand-off.service.ts';
 import { WORKFLOW } from './workflow.client.ts';
 import { ScoutedDrafts } from './ScoutedDrafts.tsx';
 import { makeHelmraiserStatus } from './__fixtures__/helmraiser-status.ts';
@@ -32,8 +35,12 @@ const draftsFixture = (): HelmraiserScoutedDraft[] => [
   },
 ];
 
-function ShellProbe() {
+function ShellProbe({ seed }: { seed?: string }) {
   const shell = useShell();
+  const { setChatDraft } = shell;
+  useEffect(() => {
+    if (seed !== undefined) setChatDraft(seed);
+  }, [seed, setChatDraft]);
   return <><div aria-label="shell view">{shell.view}</div><div aria-label="chat draft">{shell.chatDraft}</div></>;
 }
 
@@ -46,6 +53,7 @@ function setup(options: {
   currentChat?: ReturnType<typeof vi.fn>;
   create?: Mock<ChatSessions['create']>;
   onQueueSuccess?: Mock<() => Promise<void>>;
+  seedDraft?: string;
 } = {}) {
   const drafts = options.drafts ?? vi.fn().mockResolvedValue(draftsFixture());
   const queue = options.queue ?? vi.fn().mockResolvedValue({ status: 'queued' });
@@ -60,15 +68,18 @@ function setup(options: {
   container.registerInstance(WORKFLOW, workflow as never);
   container.registerInstance(CHAT_ORCHESTRATOR, { currentChat } as never);
   const session = { send: vi.fn() };
-  const tabs = { reviewNavigation: new ReviewNavigation(), create };
+  const tabs = { reviewNavigation: new ReviewNavigation(), reviewInOrigin: vi.fn(), create };
   container.registerInstance(CHAT_SESSIONS, tabs as never);
+  container.registerInstance(PROMPT_HAND_OFF, new PromptHandOff(tabs as never));
   container.registerInstance(CHAT_SESSION, session as never);
   const status = makeHelmraiserStatus();
+  const probe = <ShellProbe {...(options.seedDraft !== undefined ? { seed: options.seedDraft } : {})} />;
   const rendered = render(
     <ContainerProvider container={container}>
       <ShellProvider>
         <ScoutedDrafts {...(options.mode ? { mode: options.mode } : {})} refreshToken={status} onQueueSuccess={onQueueSuccess} />
-        <ShellProbe />
+        {probe}
+        <HandOffSink />
       </ShellProvider>
     </ContainerProvider>,
   );
@@ -76,7 +87,8 @@ function setup(options: {
     <ContainerProvider container={container}>
       <ShellProvider>
         <ScoutedDrafts refreshToken={status} onQueueSuccess={onQueueSuccess} />
-        <ShellProbe />
+        {probe}
+        <HandOffSink />
       </ShellProvider>
     </ContainerProvider>,
   );
@@ -366,6 +378,15 @@ describe('ScoutedDrafts', () => {
     await user.click(classRadio(manual, 'duplicate'));
     await user.click(within(manual).getByRole('button', { name: 'CONFIRM DROP' }));
     await waitFor(() => expect(dropDraft).toHaveBeenCalledExactlyOnceWith('alpha:cache', 'already done', 'duplicate'));
+  });
+
+  it('appends a discussion hand-off to an unsent draft instead of replacing it', async () => {
+    const s = setup({ seedDraft: 'owner draft' });
+    await screen.findByText('SCOUTED (2)');
+    await waitFor(() => expect(screen.getByLabelText('chat draft').textContent).toBe('owner draft'));
+    await userEvent.click(within(row('Cache expensive status reads')).getByRole('button', { name: 'DISCUSS' }));
+    await waitFor(() => expect(screen.getByLabelText('chat draft').textContent).toBe(`owner draft\n\n${DISCUSS_PROMPT}`));
+    expect(s.create).toHaveBeenCalledExactlyOnceWith('pi', '/work/alpha');
   });
 
   it('Discuss opens a new pi tab in the draft’s project, never the shown tab, and fills the exact unsent prompt', async () => {

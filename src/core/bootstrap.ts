@@ -7,6 +7,7 @@ import { CLAUDE_CODE, ClaudeCodeClient } from '@features/claude-code/claude-code
 import { CHAT_ORCHESTRATOR, ChatOrchestrator } from '@features/chat/chat-orchestrator.client.ts';
 import { CHAT_SESSION, ChatSession } from '@features/chat/chat-session.service.ts';
 import { CHAT_SESSIONS, ChatSessions } from '@features/chat/chat-sessions.service.ts';
+import { PROMPT_HAND_OFF, PromptHandOff } from '@features/chat/prompt-hand-off.service.ts';
 import { TAB_MODEL, TAB_MODELS, TabModels } from '@features/chat/tab-models.ts';
 import { TAB_IDENTITIES, TAB_IDENTITY, TabIdentities } from '@features/chat/tab-identity.ts';
 import {
@@ -85,6 +86,9 @@ export function registerServices(c: Container): void {
       [tabModels, identities],
     );
   });
+  // One hand-off policy for every prepared prompt shown in a tab; it holds the
+  // window's review-navigation lock and appends to whatever draft is there.
+  c.register(PROMPT_HAND_OFF, (c) => new PromptHandOff(c.resolve(CHAT_SESSIONS)));
   c.register(WORKFLOW, (c) => new WorkflowClient(c.resolve(TRANSPORT)));
   c.register(HELMRAISER_MONITOR, (c) => new HelmraiserMonitor(c.resolve(WORKFLOW)));
   c.register(HELMRAISER_NOTIFICATIONS, (c) =>

@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { HELMRAISER_DROP_CLASSES, type HelmraiserDropClass, type HelmraiserScoutedDraft, type HelmraiserStatus } from '@shared/transport/protocol.ts';
 import { useService } from '@core/container/useService.ts';
-import { useShell } from '@core/shell/useShell.ts';
 import { CHAT_ORCHESTRATOR } from '@features/chat/chat-orchestrator.client.ts';
 import { CHAT_SESSIONS } from '@features/chat/chat-sessions.service.ts';
+import { PROMPT_HAND_OFF } from '@features/chat/prompt-hand-off.service.ts';
 import { WORKFLOW } from './workflow.client.ts';
 
 const discussDraftPrompt = (draft: HelmraiserScoutedDraft): string =>
@@ -53,7 +53,7 @@ export function ScoutedDrafts({
   const chatTabs = useService(CHAT_SESSIONS);
   const navigation = chatTabs.reviewNavigation;
   const reviewNavigationPending = useSyncExternalStore(navigation.subscribe, navigation.isPending);
-  const { composeInChat } = useShell();
+  const handOff = useService(PROMPT_HAND_OFF);
   const [drafts, setDrafts] = useState<HelmraiserScoutedDraft[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [rows, setRows] = useState<Record<string, RowState>>({});
@@ -125,19 +125,15 @@ export function ScoutedDrafts({
 
   const discuss = async (draft: HelmraiserScoutedDraft): Promise<void> => {
     if (!draft.path) return;
-    const release = navigation.tryAcquire();
-    if (!release) return;
     const key = draftKey(draft);
     patchRow(key, { pending: true, error: null });
     try {
       // A new pi tab in the draft's project, so no tab's conversation is replaced.
-      const opened = await chatTabs.create('pi', draft.project);
-      composeInChat(discussDraftPrompt(draft), opened);
+      await handOff.handOff({ to: { create: { kind: 'pi', root: draft.project } }, prompt: discussDraftPrompt(draft) });
     } catch (error) {
       patchRow(key, { error: errorText(error) });
     } finally {
       patchRow(key, { pending: false });
-      release();
     }
   };
 

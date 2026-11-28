@@ -19,7 +19,9 @@ import type {
 import { TAB_IDENTITIES, TAB_IDENTITY } from '../tab-identity.ts';
 import { tabIdentityFor } from '../../../test/tab-identity.ts';
 import { CHAT_SESSION, type ChatLiveActivity, type ChatSession } from '../chat-session.service.ts';
-import { CHAT_SESSIONS, type ChatSessions } from '../chat-sessions.service.ts';
+import { CHAT_SESSIONS, ReviewNavigation, type ChatSessions } from '../chat-sessions.service.ts';
+import { HandOffSink } from '../HandOffSink.tsx';
+import { PROMPT_HAND_OFF, PromptHandOff } from '../prompt-hand-off.service.ts';
 import { LEEBOARD, type LeeboardClient } from './leeboard.client.ts';
 import { LeeboardPanel } from './LeeboardPanel.tsx';
 import { reviewPrompt } from './take-prompt.ts';
@@ -98,6 +100,7 @@ function mount(
   // The window's tabs, as far as the panel uses them: turn endings, showing a tab, opening one.
   const activity = new Set<(activity: ChatLiveActivity) => void>();
   const tabs = {
+    reviewNavigation: new ReviewNavigation(),
     subscribeActivity: (listener: (activity: ChatLiveActivity) => void) => {
       activity.add(listener);
       return () => activity.delete(listener);
@@ -106,6 +109,7 @@ function mount(
     create: vi.fn((_kind: EngineKind, _root: string | null) => Promise.resolve('n1')),
   };
   container.registerInstance(CHAT_SESSIONS, tabs as unknown as ChatSessions);
+  container.registerInstance(PROMPT_HAND_OFF, new PromptHandOff(tabs as never));
   const emit = (event: ChatLiveActivity) => activity.forEach((listener) => listener(event));
   // The composer, as far as the panel writes to it: what it was handed, never a send.
   const composed: { text: string; chatId: string | undefined; options: { focus?: boolean; append?: boolean } | undefined }[] = [];
@@ -163,6 +167,7 @@ function mount(
         <div className="flex">
           <LeeboardPanel />
         </div>
+        <HandOffSink />
       </ShellContext.Provider>
     </ContainerProvider>,
   );
@@ -552,6 +557,24 @@ const routedRow = (id: string, title: string, to: string, chatId: string | null,
 });
 
 describe('LeeboardPanel: take it (T3 L5)', () => {
+  it('take it waits for the review lock', async () => {
+    const { open, pane, composed, tabs } = mount([{ brief: FULL }], NO_REVIEW, (id) => ({
+      entry: { ...FULL.inbox[0]!, id, body: 'Build the panel.' },
+    }));
+    let release: (() => void) | null = null;
+    act(() => { release = tabs.reviewNavigation.tryAcquire(); });
+    await open('Inbox');
+    const take = await within(pane()).findByRole('button', { name: 'take it' });
+    expect(take).toBeDisabled();
+    await userEvent.click(take);
+    expect(composed).toEqual([]);
+    act(() => { release?.(); });
+    await waitFor(() => expect(take).toBeEnabled());
+    await userEvent.click(take);
+    await waitFor(() => expect(composed).toHaveLength(1));
+    expect(composed[0]).toMatchObject({ chatId: 'main', options: { focus: true, append: true } });
+  });
+
   it("puts the entry's prompt, unsent and focused, into this tab's composer", async () => {
     const { open, pane, composed, asked, send } = mount([{ brief: FULL }], NO_REVIEW, (id) => ({
       entry: { ...FULL.inbox[0]!, id, body: 'Build the panel.' },
