@@ -951,12 +951,11 @@ export class ChatSession {
     this.cancelStream = null;
     this.awaitedTurnReject?.(new Error('chat changed before the turn completed'));
     this.awaitedTurnReject = null;
-    this.crew.endTurn();
+    this.crew.forgetPendingControls();
     this.pendingTurnNotifications.splice(0);
     this.dispatch(
       { type: 'switch-started' },
       {
-        activeCrew: this.crew.rows,
         messages: this.snapshot.messages.map((item) =>
           !isChatEventItem(item) && !isCrewAuditItem(item) && item.streaming
             ? { ...item, streaming: false, stopped: true }

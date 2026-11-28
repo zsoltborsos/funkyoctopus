@@ -13,7 +13,7 @@
 
 import type { ChatChunk } from '@shared/transport/protocol.ts';
 import type { ChatEventItem } from './chat.types.ts';
-import { crewResultDetails, type CrewStatus } from './crew-card.ts';
+import { crewResultDetails, type CrewResultDetails, type CrewStatus } from './crew-card.ts';
 import { crewAcknowledgement, narrowCrewArgs, spawnAgentId } from './crew-audit.ts';
 
 /** The 1.0.34 live statuses plus 1.0.28's stored waiting. */
@@ -239,11 +239,18 @@ export function liveCrewEventFromChunk(
   return null;
 }
 
-/** Map a custom timeline event to a live event, or null (malformed/no id). */
-export function liveCrewEventFromCustom(event: ChatEventItem): LiveCrewEvent | null {
+/** Map a custom timeline event to a live event, or null (malformed/no id).
+ *
+ * `parsedDetails` lets a caller that already validated the same crew-result
+ * payload reuse it instead of parsing the event a second time.
+ */
+export function liveCrewEventFromCustom(
+  event: ChatEventItem,
+  parsedDetails?: CrewResultDetails | null,
+): LiveCrewEvent | null {
   if (event.customType === 'crew-status') return crewStatusEvent(event);
   if (event.customType !== 'crew-result') return null;
-  const details = crewResultDetails(event.details);
+  const details = parsedDetails === undefined ? crewResultDetails(event.details) : parsedDetails;
   if (!details || !details.agentId) return null;
   return { kind: 'crew-result', agentId: details.agentId, status: details.status, at: event.timestamp };
 }
@@ -272,12 +279,16 @@ function crewStatusEvent(event: ChatEventItem): LiveCrewEvent | null {
  * Whether a *newly inserted* custom event should count toward unread:
  * displayable waiting/terminal crew-results and crew-list-warnings. Running,
  * malformed, display:false, unknown types, and non-custom items never count.
+ * `parsedDetails` reuses a crew-result payload the caller already narrowed.
  */
-export function shouldCountUnread(event: ChatEventItem): boolean {
+export function shouldCountUnread(
+  event: ChatEventItem,
+  parsedDetails?: CrewResultDetails | null,
+): boolean {
   if (!event.display) return false;
   if (event.customType === 'crew-list-warning') return true;
   if (event.customType !== 'crew-result') return false;
-  const details = crewResultDetails(event.details);
+  const details = parsedDetails === undefined ? crewResultDetails(event.details) : parsedDetails;
   if (!details || !details.agentId) return false;
   return details.status !== 'running';
 }

@@ -1781,6 +1781,34 @@ describe('ChatSession.setRoot: a folder switch (decision 16)', () => {
     expect(session.takeReturned().map((message) => message.text)).toEqual(['typed meanwhile']);
   });
 
+  it('keeps provisional crew rows when the move fails, clearing only pending control calls', async () => {
+    const orchestrator = fakeOrchestrator();
+    const session = new ChatSession(orchestrator as unknown as ChatOrchestrator);
+    session.send('go');
+    orchestrator.sendHandlers[0]!.onChunk({
+      kind: 'tool-call',
+      callId: 'c1',
+      tool: 'crew_spawn',
+      summary: 'crew_spawn: scout',
+      args: { subagent: 'scout' },
+    });
+    expect(session.getSnapshot().activeCrew.map((row) => row.callId)).toEqual(['c1']);
+
+    let refuse!: (error: Error) => void;
+    orchestrator.setRoot.mockImplementationOnce(
+      () =>
+        new Promise<ChatTimelineItem[]>((_resolve, reject) => {
+          refuse = reject;
+        }),
+    );
+    const moved = session.setRoot('/work/new');
+    refuse(new Error('folder not found: /work/new'));
+    await expect(moved).rejects.toThrow('folder not found: /work/new');
+
+    // The tab never left its chat, so its provisional row is still live.
+    expect(session.getSnapshot().activeCrew.map((row) => row.callId)).toEqual(['c1']);
+  });
+
   it('lands when the sidecar answers, whatever the history read that follows does', async () => {
     const { orchestrator, session, moved, answer } = switching();
     orchestrator.listChats.mockImplementationOnce(() => Promise.reject(new Error('history unavailable')));

@@ -10,7 +10,7 @@
 
 import type { ChatChunk } from '@shared/transport/protocol.ts';
 import type { ChatEventItem } from './chat.types.ts';
-import { crewResultDetails, type CrewStatus } from './crew-card.ts';
+import { crewResultDetails, type CrewResultDetails, type CrewStatus } from './crew-card.ts';
 import {
   dropUnboundProvisional,
   liveCrewEventFromChunk,
@@ -74,10 +74,13 @@ export class CrewLedger {
 
   /** A newly inserted custom timeline event (the caller has already de-duplicated it). */
   ingestEvent(event: ChatEventItem): CrewTransition[] {
-    const live = liveCrewEventFromCustom(event);
-    const transitions = live ? this.transitionsFor(live, event) : [];
+    // One parse shared by the live event, the transition and the unread rule.
+    const details =
+      event.customType === 'crew-result' ? crewResultDetails(event.details) : undefined;
+    const live = liveCrewEventFromCustom(event, details);
+    const transitions = live ? this.transitionsFor(live, details) : [];
     if (live) this.liveRows = reduceLiveCrew(this.liveRows, live);
-    if (shouldCountUnread(event) && !this.viewed) this.unreadCount += 1;
+    if (shouldCountUnread(event, details) && !this.viewed) this.unreadCount += 1;
     return transitions;
   }
 
@@ -85,6 +88,11 @@ export class CrewLedger {
   endTurn(): void {
     this.pendingControl.clear();
     this.liveRows = dropUnboundProvisional(this.liveRows);
+  }
+
+  /** Forget control calls awaiting results without touching the live rows. */
+  forgetPendingControls(): void {
+    this.pendingControl.clear();
   }
 
   /** The observed session changed (load, folder switch): no rows, no unread, no pending calls. */
@@ -108,13 +116,15 @@ export class CrewLedger {
    * that row already shows the status, while a `crew-status` snapshot only
    * reports rows bound before it — never agents this tab has no row for.
    */
-  private transitionsFor(live: LiveCrewEvent, event: ChatEventItem): CrewTransition[] {
+  private transitionsFor(
+    live: LiveCrewEvent,
+    details: CrewResultDetails | null | undefined,
+  ): CrewTransition[] {
     if (live.kind === 'crew-result') {
       const status = terminalStatus(live.status);
       if (!status) return [];
       const bound = this.liveRows.find((row) => row.agentId === live.agentId);
       if (bound?.status === status) return [];
-      const details = crewResultDetails(event.details);
       return [
         {
           agentName: bound?.agentName ?? details?.agentName ?? 'Crew agent',

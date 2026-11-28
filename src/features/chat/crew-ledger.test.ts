@@ -52,15 +52,22 @@ function boundLedger(callId = 'c1', agent = 'scout', agentId = 'agent-1'): CrewL
 describe('CrewLedger transitions', () => {
   it('reports a terminal crew-result for a bound row with the row name', () => {
     const ledger = boundLedger();
-    const transitions = ledger.ingestEvent(
-      crewResult({
-        details: { agentId: 'agent-1', agentName: 'Renamed', status: 'completed' },
-        timestamp: 5000,
-      }),
-    );
+    let parses = 0;
+    const details = {
+      status: 'completed',
+      agentName: 'Renamed',
+      get agentId(): string {
+        parses += 1;
+        return 'agent-1';
+      },
+    };
+    const transitions = ledger.ingestEvent(crewResult({ details, timestamp: 5000 }));
 
     expect(transitions).toEqual([{ agentName: 'scout', status: 'completed', at: 5000 }]);
     expect(ledger.rows[0]?.status).toBe('completed');
+    // One parse reads agentId twice; the live event, the transition name and
+    // the unread rule all reuse it instead of parsing the event again.
+    expect(parses).toBe(2);
   });
 
   it('reports a crew-result for an agent without a row with its own name or Crew agent', () => {
