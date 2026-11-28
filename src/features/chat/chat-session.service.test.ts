@@ -925,6 +925,71 @@ describe('ChatSession live agent-turn rendering', () => {
     session.dispose();
   });
 
+  it('shows a failed run queued while a foreign session-change transcript is pending and clears busy', async () => {
+    const orchestrator = fakeOrchestrator();
+    let finishSwitch!: (items: ChatTimelineItem[]) => void;
+    let finishReload!: (items: ChatTimelineItem[]) => void;
+    orchestrator.transcript
+      .mockImplementationOnce(() => new Promise((resolve) => { finishSwitch = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { finishReload = resolve; }));
+    const session = new ChatSession(orchestrator as unknown as ChatOrchestrator, undefined, 'tab-1');
+    const observer = orchestrator.observeHandlers[0]!;
+    observer.onChunk({ kind: 'session-changed', origin: 'cli-1', session: null });
+    await vi.waitFor(() => expect(orchestrator.transcript).toHaveBeenCalledOnce());
+
+    // These belong to the replacement conversation, even though load has not run yet.
+    observer.onChunk({ kind: 'turn-started', origin: 'agent' });
+    observer.onChunk(agentChunk({ kind: 'text', delta: 'partial report' }));
+    observer.onChunk({ kind: 'turn-ended', origin: 'agent', error: 'Replacement provider failed' });
+    finishSwitch(preExisting);
+    await vi.waitFor(() => expect(orchestrator.transcript).toHaveBeenCalledTimes(2));
+    expect(session.getSnapshot().busy).toBe(true);
+    expect(messageList(session.getSnapshot()).filter((message) => message.error)).toEqual([]);
+
+    finishReload(finalTimeline);
+    await vi.waitFor(() => expect(session.getSnapshot().messages).toEqual([
+      ...finalTimeline,
+      {
+        id: expect.any(String), role: 'assistant', steps: [], createdAt: expect.any(Number),
+        error: 'Replacement provider failed',
+      },
+    ]));
+    expect(session.getSnapshot().busy).toBe(false);
+    expect(session.getSnapshot().turnNotice).toBeNull();
+    session.send('continue in the replacement chat');
+    expect(orchestrator.send).toHaveBeenCalledOnce();
+    expect(session.getSnapshot().queued).toEqual([]);
+    orchestrator.sendHandlers[0]!.onDone();
+    session.dispose();
+  });
+
+  it('discards a pending foreign session change and its queued failed run after a local replacement', async () => {
+    const orchestrator = fakeOrchestrator();
+    let finishSwitch!: (items: ChatTimelineItem[]) => void;
+    orchestrator.transcript.mockImplementationOnce(() => new Promise((resolve) => { finishSwitch = resolve; }));
+    orchestrator.openChat.mockResolvedValue({ items: preExisting });
+    const session = new ChatSession(orchestrator as unknown as ChatOrchestrator, undefined, 'tab-1');
+    const observer = orchestrator.observeHandlers[0]!;
+    observer.onChunk({ kind: 'session-changed', origin: 'cli-1', session: null });
+    await vi.waitFor(() => expect(orchestrator.transcript).toHaveBeenCalledOnce());
+    observer.onChunk({ kind: 'turn-started', origin: 'agent' });
+    observer.onChunk(agentChunk({ kind: 'text', delta: 'stale partial' }));
+    observer.onChunk({ kind: 'turn-ended', origin: 'agent', error: 'stale failure' });
+
+    orchestrator.currentChat.mockResolvedValue({
+      path: '/sessions/local-choice.jsonl', engine: 'pi', id: 'local-choice', cwd: '/project',
+      title: 'Local choice', created: '2026-11-28T00:00:00Z', modified: '2026-11-28T00:00:00Z',
+    });
+    await session.openChat('/sessions/local-choice.jsonl');
+    finishSwitch(finalTimeline);
+    await settle();
+    expect(session.getSnapshot().messages).toEqual(preExisting);
+    expect(session.getSnapshot().activeSessionPath).toBe('/sessions/local-choice.jsonl');
+    expect(session.getSnapshot().busy).toBe(false);
+    expect(orchestrator.transcript).toHaveBeenCalledOnce();
+    session.dispose();
+  });
+
   it('discards a failed turn when its delayed reload finishes after session replacement', async () => {
     const orchestrator = fakeOrchestrator();
     let finishOld!: (items: ChatTimelineItem[]) => void;
