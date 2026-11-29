@@ -3,6 +3,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { HelmraiserStatusAwaiting } from '@shared/transport/protocol.ts';
+import { UNAVAILABLE_CODES, WireCallError } from '@shared/transport/errors.ts';
+import { START_COMMANDS } from '@core/transport/humane-error.ts';
 import { Container } from '@core/container/container.ts';
 import { ContainerProvider } from '@core/container/ContainerContext.tsx';
 import { ShellProvider } from '@core/shell/ShellProvider.tsx';
@@ -572,6 +574,28 @@ describe('shared review navigation', () => {
     await waitFor(() => expect(screen.getByLabelText('draft')).toHaveTextContent("run other-run, plan at"));
     expect(s.tabs.reviewInOrigin).toHaveBeenLastCalledWith(second.origin.session);
     expect(s.tabs.reviewNavigation.isPending()).toBe(false);
+    noDecisions(s);
+  });
+});
+
+describe.each(['origin', 'fresh'] as const)('humane %s review chat errors', (action) => {
+  it.each([
+    [new WireCallError('missing CLI', UNAVAILABLE_CODES.helmraiser), START_COMMANDS[UNAVAILABLE_CODES.helmraiser].hint],
+    ['raw thrown value', 'the chat could not be opened'],
+  ])('formats %s and releases navigation without changing the owner draft', async (error, message) => {
+    const s = setup(rowFor('merge'));
+    if (action === 'fresh') await expandMerge('merge');
+    const button = action === 'origin' ? await primary() : screen.getByRole('button', { name: 'OPEN IN CHAT' });
+    const open = action === 'origin' ? s.tabs.reviewInOrigin : s.tabs.create;
+    open.mockRejectedValueOnce(error);
+    await userEvent.click(button);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(message);
+    expect(alert).not.toHaveTextContent('raw thrown value');
+    expect(screen.getByLabelText('draft').textContent).toBe('owner draft');
+    expect(screen.getByLabelText('view')).toHaveTextContent('jobs');
+    expect(s.tabs.reviewNavigation.isPending()).toBe(false);
+    expect(button).toBeEnabled();
     noDecisions(s);
   });
 });

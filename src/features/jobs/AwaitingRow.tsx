@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { sessionRefOf, type HelmraiserReworkResult, type HelmraiserRunReview, type HelmraiserStatusAwaiting } from '@shared/transport/protocol.ts';
 import { useService } from '@core/container/useService.ts';
+import { humaneError } from '@core/transport/humane-error.ts';
 import { CHAT_SESSIONS } from '@features/chat/chat-sessions.service.ts';
 import { PROMPT_HAND_OFF } from '@features/chat/prompt-hand-off.service.ts';
 import { CHAT_ORCHESTRATOR } from '@features/chat/chat-orchestrator.client.ts';
@@ -142,7 +143,7 @@ export function AwaitingRow({ row, jobs, busy, onPlanApproved, onReworked }: {
       });
       if (outcome === 'busy') return;
     } catch (error) {
-      if (ticket === generation.current) setChatError(error instanceof Error ? error.message : String(error));
+      if (ticket === generation.current) setChatError(humaneError(error, 'the chat could not be opened').message);
     } finally {
       openingHandOff.current = false;
       setOpeningChat(null);
@@ -164,7 +165,7 @@ export function AwaitingRow({ row, jobs, busy, onPlanApproved, onReworked }: {
       });
       if (outcome === 'busy') return;
     } catch (error) {
-      setChatError(error instanceof Error ? error.message : String(error));
+      setChatError(humaneError(error, 'the chat could not be opened').message);
     } finally {
       openingHandOff.current = false;
       setOpeningChat(null);

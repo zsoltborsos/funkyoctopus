@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { useService } from '@core/container/useService.ts';
+import { humaneError } from '@core/transport/humane-error.ts';
 import type {
   HelmraiserCancelScoutsResult,
   HelmraiserRequestScoutsResult,
@@ -11,7 +12,7 @@ import { ScoutSettings } from './ScoutSettings.tsx';
 import { WORKFLOW } from './workflow.client.ts';
 
 const projectName = (path: string): string => path.split('/').filter(Boolean).at(-1) ?? path;
-const errorText = (error: unknown): string => error instanceof Error ? error.message : String(error);
+const errorText = (error: unknown): string => humaneError(error, 'the scout action failed').message;
 
 function Project({ path }: { path: string }) {
   return <span title={path} className="wrap-anywhere">{projectName(path)}</span>;

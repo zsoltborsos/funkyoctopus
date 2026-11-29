@@ -4,7 +4,8 @@ import { Container } from '@core/container/container.ts';
 import { ContainerProvider } from '@core/container/ContainerContext.tsx';
 import { WORKFLOW } from './workflow.client.ts';
 import { ScoutSettings } from './ScoutSettings.tsx';
-import { WireCallError } from '@shared/transport/errors.ts';
+import { UNAVAILABLE_CODES, WireCallError } from '@shared/transport/errors.ts';
+import { START_COMMANDS } from '@core/transport/humane-error.ts';
 import { makeHelmraiserStatus } from './__fixtures__/helmraiser-status.ts';
 import { scoutSettingsFixture } from './scout-settings.fixture.ts';
 
@@ -105,6 +106,21 @@ describe('ScoutSettings', () => {
     expect(workflow.refresh).not.toHaveBeenCalled();
     expect(screen.getByRole('checkbox', { name: 'state automatic' })).not.toBeChecked();
   });
+  it.each([
+    [new WireCallError('missing CLI', UNAVAILABLE_CODES.helmraiser), START_COMMANDS[UNAVAILABLE_CODES.helmraiser].hint],
+    ['raw thrown value', 'the scout settings action failed'],
+  ])('shows a humane settings failure for %s', async (error, message) => {
+    const workflow = setup();
+    const toggle = await screen.findByRole('checkbox', { name: 'state automatic' });
+    workflow.setScoutSettings.mockRejectedValue(error);
+    fireEvent.click(toggle);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(message);
+    expect(alert).not.toHaveTextContent('raw thrown value');
+    expect(toggle).toBeEnabled();
+    expect(workflow.refresh).not.toHaveBeenCalled();
+  });
+
   it('prefers status lenses and does not issue a fallback read', async () => {
     const status = makeHelmraiserStatus();
     status.scouts = { focus_projects: [], paused_projects: [], pending: [], running: [], recent: [], lenses: scoutSettingsFixture().lenses };

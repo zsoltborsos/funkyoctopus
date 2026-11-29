@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import type { HelmraiserScoutLens, HelmraiserScoutSettings, HelmraiserStatus } from '@shared/transport/protocol.ts';
 import { useService } from '@core/container/useService.ts';
+import { humaneError } from '@core/transport/humane-error.ts';
 import { WORKFLOW } from './workflow.client.ts';
 
 const lenses: HelmraiserScoutLens[] = ['state', 'docs', 'tests', 'guardrails'];
-const message = (error: unknown) => error instanceof Error ? error.message : String(error);
+const message = (error: unknown) => humaneError(error, 'the scout settings action failed').message;
 
 export function ScoutSettings({ status, onRefresh, disabled }: {
   status: HelmraiserStatus | null; onRefresh: () => Promise<void>; disabled: boolean;

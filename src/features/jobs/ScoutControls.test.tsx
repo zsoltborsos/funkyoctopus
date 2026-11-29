@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { Container } from '@core/container/container.ts';
 import { ContainerProvider } from '@core/container/ContainerContext.tsx';
 import type { HelmraiserScoutLens, HelmraiserScouts, HelmraiserStatus } from '@shared/transport/protocol.ts';
-import { WireCallError } from '@shared/transport/errors.ts';
+import { UNAVAILABLE_CODES, WireCallError } from '@shared/transport/errors.ts';
+import { START_COMMANDS } from '@core/transport/humane-error.ts';
 import { WORKFLOW } from './workflow.client.ts';
 import { scoutSettingsFixture } from './scout-settings.fixture.ts';
 import { ScoutControls } from './ScoutControls.tsx';
@@ -129,6 +130,20 @@ describe('ScoutControls grid and requests', () => {
     expect(scout(A, 'docs')).toBeEnabled();
     expect(refresh).not.toHaveBeenCalled();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [new WireCallError('missing CLI', UNAVAILABLE_CODES.helmraiser), START_COMMANDS[UNAVAILABLE_CODES.helmraiser].hint],
+    ['raw thrown value', 'the scout action failed'],
+  ])('shows a humane scout failure for %s in its cell', async (error, message) => {
+    const { refresh } = setup({ requestScouts: vi.fn().mockRejectedValue(error) });
+    await grid();
+    fireEvent.click(scout(A, 'docs'));
+    const alert = await within(cell(A, 'docs')).findByRole('alert');
+    expect(alert).toHaveTextContent(message);
+    expect(alert).not.toHaveTextContent('raw thrown value');
+    expect(scout(A, 'docs')).toBeEnabled();
+    expect(refresh).not.toHaveBeenCalled();
   });
 
   it('clears a cell\'s refusal when the cell is asked again', async () => {
