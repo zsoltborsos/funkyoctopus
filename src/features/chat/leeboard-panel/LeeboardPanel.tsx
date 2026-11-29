@@ -437,7 +437,7 @@ function Action({ disabled, onClick, children }: { disabled: boolean; onClick: (
       type="button"
       disabled={disabled}
       onClick={onClick}
-      className="whitespace-nowrap rounded border border-accent/60 px-2 py-1 font-mono text-xs text-accent hover:border-accent disabled:opacity-50"
+      className="whitespace-nowrap rounded border border-accent/60 px-2 py-1 font-mono text-xs text-accent hover:border-accent disabled:opacity-40"
     >
       {children}
     </button>
@@ -485,7 +485,7 @@ function OpenTabMenu({
                 // A refused pick leaves the picker open, so the choice is still there.
                 if (onPick(kind)) setMenuOpen(false);
               }}
-              className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left font-mono text-sm text-text hover:bg-accent-soft disabled:opacity-50"
+              className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left font-mono text-sm text-text hover:bg-accent-soft disabled:opacity-40"
             >
               <span aria-hidden="true" className={`shrink-0 font-bold ${tone}`}>
                 {glyph}

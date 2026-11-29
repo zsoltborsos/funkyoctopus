@@ -534,7 +534,7 @@ function IntakeForm({ flow, known, busy, chatBusy, chatTitle, onPatch, onFromCha
                 value={flow.project}
                 disabled={fieldsDisabled}
                 onChange={(event) => onPatch({ project: event.target.value })}
-                className="rounded border border-border bg-bg px-2 py-1 text-xs text-text focus:border-accent focus:outline-none"
+                className="rounded border border-border bg-bg px-2 py-1 text-xs text-text focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {known.length === 0 && <option value="">no known projects</option>}
                 {known.map((p) => <option key={p.path} value={p.path}>{p.name}</option>)}
@@ -547,7 +547,7 @@ function IntakeForm({ flow, known, busy, chatBusy, chatTitle, onPatch, onFromCha
                 disabled={fieldsDisabled}
                 maxLength={120}
                 onChange={(event) => onPatch({ title: event.target.value })}
-                className="w-full rounded border border-border bg-bg px-2 py-1 text-xs text-text focus:border-accent focus:outline-none"
+                className="w-full rounded border border-border bg-bg px-2 py-1 text-xs text-text focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
               />
             </label>
           </div>
@@ -559,7 +559,7 @@ function IntakeForm({ flow, known, busy, chatBusy, chatTitle, onPatch, onFromCha
               rows={8}
               maxLength={MAX_HELMRAISER_TASK_BODY_CHARS}
               onChange={(event) => onPatch({ goal: event.target.value })}
-              className="mt-1 w-full rounded border border-border bg-bg p-2 font-mono text-xs text-text focus:border-accent focus:outline-none"
+              className="mt-1 w-full rounded border border-border bg-bg p-2 font-mono text-xs text-text focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
             />
           </label>
           {flow.pending === 'propose' && (

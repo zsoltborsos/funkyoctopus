@@ -51,7 +51,7 @@ try {
 
   await shot('chat-leeboard-closed');
   let read = false;
-  for (const tab of ['Inbox', 'Holds', 'Index', 'Digest']) {
+  for (const tab of ['Inbox', 'Holds', 'Digest']) {
     await clickLabel(tab);
     await shot(`leeboard-${tab.toLowerCase()}`);
     // One entry body, from the first tab that lists one (the digest folds its rows).
