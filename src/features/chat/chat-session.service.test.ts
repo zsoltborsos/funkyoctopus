@@ -931,6 +931,33 @@ describe('ChatSession live agent-turn rendering', () => {
     session.dispose();
   });
 
+  it('drops an agent error owed to the old conversation when the switch read fails', async () => {
+    const orchestrator = fakeOrchestrator();
+    orchestrator.transcript
+      .mockRejectedValueOnce(new Error('switch read failed'))
+      .mockResolvedValueOnce(finalTimeline);
+    const session = new ChatSession(orchestrator as unknown as ChatOrchestrator, undefined, 'tab-1');
+    const observer = orchestrator.observeHandlers[0]!;
+    session.send('local turn');
+
+    observer.onChunk({ kind: 'turn-started', origin: 'agent' });
+    observer.onChunk({ kind: 'turn-ended', origin: 'agent', error: 'old failure' });
+    await settle();
+    expect(session.getSnapshot().busy).toBe(true);
+    expect(orchestrator.transcript).not.toHaveBeenCalled();
+    expect(messageList(session.getSnapshot()).filter((message) => message.error)).toEqual([]);
+
+    observer.onChunk({ kind: 'session-changed', origin: 'cli-1', session: null });
+    await settle();
+    expect(orchestrator.transcript).toHaveBeenCalledOnce();
+
+    orchestrator.sendHandlers[0]!.onDone();
+    await settle();
+    expect(orchestrator.transcript).toHaveBeenCalledTimes(2);
+    expect(session.getSnapshot().messages).toEqual(finalTimeline);
+    session.dispose();
+  });
+
   it('shows a failed run queued while a foreign session-change transcript is pending and clears busy', async () => {
     const orchestrator = fakeOrchestrator();
     let finishSwitch!: (items: ChatTimelineItem[]) => void;

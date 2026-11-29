@@ -695,6 +695,7 @@ export class ChatSession {
       return;
     }
 
+    this.pendingAgentErrors.splice(0);
     const messages = await this.orchestrator.transcript();
     if (this.closed || replacementEpoch !== this.replacementEpoch) return;
     if (chunk.kind === 'session-changed') {
