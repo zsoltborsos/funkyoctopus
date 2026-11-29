@@ -98,26 +98,9 @@ Rules for every slice:
 - A slice touching a file that `tools/pi-upkeep` imports also runs
   `verify:tools`.
 
-Queued in Helmraiser (owner decisions 2026-11-28). T7.1 `crew-ledger` and
-T7.2 `state-file-store` have landed.
-- T7.3 `prompt-hand-off`: one hand-off service holds the review lock, and every
-  hand-off appends to an unsent draft. The prompt library still replaces it.
-- T7.4a `pi-chat-test-fakes`: a test-only cleanup of the pi engine's cast-heavy
-  fakes. The full pi session port was dropped as too wide.
-- T7.4b `pi-triggered-run-errors`: a pi-crew triggered run that ends on a
-  provider error shows as a failed turn.
-- T7.6 `pi-session-history-fixes`: global history follows `getAgentDir()`,
-  titles named sessions by their name, and shares one session-file walk with
-  search.
-- T7.7 `new-task-flow-fixes` (after T7.3): real FROM CHAT errors, queueing
-  without an origin when the pinned chat has closed, draft fields locked once
-  saved, one queue-with-origin helper. No intake-flow module.
-- T7.8 `approval-notifications`: Vault approval notifications follow the chat
-  notification toggle and never request permission themselves.
-
-Later in T7:
+Remaining:
 - T7.5 Extract the Claude frame router from `ClaudeCodeChat` (router only,
-  behaviour unchanged), once the queue above lands.
+  behaviour unchanged). Startable: the T7 queue has landed (2026-11-29).
 
 ## Later (headlines only)
 

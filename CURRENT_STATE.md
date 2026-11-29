@@ -1,7 +1,7 @@
 # FunkyOctopus — Current State
 
 Measured present truth: what is built, how it runs, how it is verified, what
-is missing, and the decisions in force. Last measured 2026-11-23. Git history
+is missing, and the decisions in force. Last measured 2026-11-29. Git history
 holds everything older; this file is not a diary (see `AGENTS.md`).
 
 ## Product shape
@@ -75,16 +75,20 @@ table method is unregistered. Results are not checked at runtime.
   the `fo` CLI. They persist as UI state in `slots.json` in the checkout's
   state dir (`${XDG_STATE_HOME:-~/.local/state}/funkyoctopus/upkeep/<hash>/`,
   `server/src/upkeep/state-path.ts`), guarded by a pid lock so one sidecar
-  owns a state dir. Restore after a restart only arms a slot; it never starts
+  owns a state dir. `slots.json`, `claude-models.json` and
+  `claude-commands.json` are written and read through one atomic-write,
+  tolerant-read helper (`server/src/util/state-file.ts`). Restore after a restart only arms a slot; it never starts
   a turn. Engine contract: `server/src/chat-engine.ts`; both engines speak
   the slot protocol (turn gate and framing, observe fan-out, identity
   reports, the approval bridge) through one `SlotChannel`
   (`server/src/slot-channel.ts`).
 - **pi engine** (`server/src/pi/`) — one `PiChat` per pi slot owns one live
   `AgentSession`. Sessions are pi `SessionManager` JSONL files under
-  `~/.pi/agent/sessions/<encoded-cwd>/`, unencrypted on purpose, where pi's
-  own TUI keeps them; a meta session stays in memory so it never reaches
-  history. pi's own `/new /resume /fork` replacement machinery is
+  `<agentDir>/sessions/<encoded-cwd>/` (`getAgentDir()`, `~/.pi/agent` by
+  default), unencrypted on purpose, where pi's own TUI keeps them; global
+  history and chat search share one walk of that store
+  (`server/src/pi/session-files.ts`). A meta session stays in memory so it
+  never reaches history. pi's own `/new /resume /fork` replacement machinery is
   deliberately unreachable (`session-host.ts`); FO owns session replacement
   and tears sessions down with the TUI's reasons. Turn options carry
   provider/model/effort and apply to the live session before each turn.
@@ -174,17 +178,27 @@ table method is unregistered. Results are not checked at runtime.
     chats of both engines (`server/src/search/`).
   - pi-crew activity: live crew strip and crew audit cards (observe-only).
     Until pi-crew binds per session, crew loads in at most one pi tab
-    (decision 13).
-  - Opt-in browser notifications when a turn finishes while the page is
-    hidden; a tab-local "While you were away" card after 60 s hidden.
+    (decision 13). Live crew transitions are decided once, in
+    `src/features/chat/crew-ledger.ts`; a `crew-status` snapshot reports only
+    agents that already have a row on the tab. A pi-crew triggered run that
+    ends in a provider error shows as a failed turn (`turn-ended.error`).
+  - Opt-in browser notifications (Settings: "Notify me when chat work finishes
+    or needs approval"): a turn finishing, a crew agent completing or needing
+    input, and a Vault approval request (tagged by request id; a click opens
+    its chat). Turn and crew notifications show only while the page is hidden;
+    an approval shows while it is visible too, since the blocked turn may sit
+    in another tab. All need permission already granted; only the Settings
+    toggle asks for it, never an approval. A tab-local "While you were away" card after 60 s hidden.
   - Save a draft as a prompt template.
 - **Leeboard panel** (right edge of Chat, `src/features/chat/leeboard-panel/`)
   — a labelled spine (`↧ inbox`, `⊘ holds`, `Δ digest`, each with its
   count, plus `↻ refresh`) and one pane per tab:
   - the inbox: requests and handoffs addressed to this tab, those asked from
     it (with a REPLIED badge), and those for other projects, with **take it**
-    (puts a prompt in the target tab's composer, never sends) or a jump to,
-    or a new tab in, the target project;
+    (appends a prompt to the target tab's unsent draft, never sends) or a jump
+    to, or a new tab in, the target project. Take-it, scouted-draft and review
+    hand-offs share one review-navigation lock (`prompt-hand-off.service.ts`);
+    a busy lock refuses silently;
   - every active hold across projects, yellow where it applies to this tab
     and dim elsewhere;
   - the `lb review --peek` digest, with `review with an agent ▾`.
@@ -202,7 +216,10 @@ table method is unregistered. Results are not checked at runtime.
     lens grid per focus project with per-cell Scout and Cancel, per-lens
     scout settings, SCOUTED and unqueued drafts with confirm-first Queue,
     classed Drop and Discuss-in-chat. NEW TASK and FROM CHAT draft a task
-    file, ask intake for a proposal, and queue only on the owner's click.
+    file, ask intake for a proposal, and queue only on the owner's click; a
+    saved draft's fields lock, FROM CHAT shows the real send error, and a
+    queue whose pinned chat has closed queues without an origin and says so
+    (`queue-with-origin.ts`).
   - Dashboard view (24h / 7d / 30d): health tiles, provider usage bars,
     implementer models table, quality, trends, cost and time, failures by
     class, scout funnel, and failed runs with their run log.
@@ -256,16 +273,17 @@ Nothing above is stubbed; every control reaches the sidecar.
   archive repo `funkyoctopus-archive`. Helmraiser and Leeboard are still
   private repos.
 
-## Verification baseline (2026-11-28)
+## Verification baseline (2026-11-29)
 
 - `npm run verify` (`tsc -b` strict + ESLint with `any`/unused as errors +
-  Vitest): 3148 passed, 1 skipped, in 158 files. Vitest took 49.5 s at a
-  load average of about 9 on 8 cores (44.7 s on 2026-11-28, after the dependency refresh).
+  Vitest): 3243 passed, 1 skipped, in 163 files. Whole run 132 s wall; Vitest
+  took 44.7 s at a load average of about 6 on 8 cores (2026-11-29, sampled
+  after the run).
   Two Vitest projects: `browser` (`src/`, jsdom) and `node` (`server/`,
   `scripts/`). The expected skip is the `pi-contract.test.ts` case that only
   runs once pi-crew binds per session (decision 13).
 - `npm run verify:tools` (`tools/pi-upkeep`, its own tsc + ESLint + Vitest):
-  427 passed in 11 files.
+  427 passed in 11 files (2026-11-29, 19 s wall).
 - `npm run test:runtime` (opt-in, needs model credentials): real embedded pi
   and real model turns, the live canary for a pi bump; 22/22 at the pi 1.7.0
   promotion (2026-11-28).
