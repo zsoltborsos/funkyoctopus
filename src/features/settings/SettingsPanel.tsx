@@ -85,11 +85,11 @@ export function SettingsPanel() {
           />
         </Row>
 
-        <Row label="Notify me when chat work finishes">
+        <Row label="Notify me when chat work finishes or needs approval">
           <Toggle
             checked={preferences.notifyChat}
             onChange={(value) => handleNotificationPreference('notifyChat', value)}
-            ariaLabel="Notify me when chat work finishes"
+            ariaLabel="Notify me when chat work finishes or needs approval"
           />
         </Row>
 

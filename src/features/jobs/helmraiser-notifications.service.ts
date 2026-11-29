@@ -26,8 +26,8 @@ const SUMMARY: Record<HelmraiserEvent['event'], string> = {
  * (re)opened whenever the transport connects, and cancelled when it drops or
  * the effect cleans up. Health decides duplicate suppression: when the
  * sidecar reports `desktopNotifications`, this service stays quiet so the
- * owner is told exactly once. Permission is only ever granted through the
- * Settings toggle; nothing here requests it.
+ * owner is told exactly once. Only the Settings toggle asks the browser for
+ * notification permission; no notification service (Helmraiser or chat attention) does.
  */
 export class HelmraiserNotifications {
   /** What the last successful health read reported; refreshed per reconnect. */

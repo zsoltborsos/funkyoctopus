@@ -134,7 +134,7 @@ describe('chat attention preferences', () => {
     const container = new Container();
     container.registerInstance(PREFERENCES, service);
     render(<ContainerProvider container={container}><SettingsPanel /></ContainerProvider>);
-    const toggle = screen.getByRole('switch', { name: 'Notify me when chat work finishes' });
+    const toggle = screen.getByRole('switch', { name: 'Notify me when chat work finishes or needs approval' });
 
     await userEvent.click(toggle);
     expect(requestPermission).toHaveBeenCalledOnce();
