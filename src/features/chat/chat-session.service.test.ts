@@ -189,8 +189,12 @@ describe('ChatSession approvals from any view of the chat', () => {
 
   describe('desktop notification', () => {
     const shown: string[] = [];
+    let attention: ChatAttentionNotifications;
     beforeEach(() => {
       shown.length = 0;
+      const preferences = new PreferencesService(new MemoryStorageAdapter());
+      preferences.update({ notifyChat: true });
+      attention = new ChatAttentionNotifications(preferences);
       vi.stubGlobal(
         'Notification',
         class {
@@ -208,8 +212,9 @@ describe('ChatSession approvals from any view of the chat', () => {
 
     it('leaves the notification to the window that sent the turn when another browser window asked', async () => {
       const orchestrator = fakeOrchestrator();
-      const session = new ChatSession(orchestrator as unknown as ChatOrchestrator, undefined, 'tab-2');
+      const session = new ChatSession(orchestrator as unknown as ChatOrchestrator, undefined, 'tab-2', attention);
 
+      await vi.waitFor(() => expect(orchestrator.observe).toHaveBeenCalledOnce());
       orchestrator.observeHandlers[0]!.onChunk(ask('r3', 'tab-1'));
       await Promise.resolve();
 
@@ -223,8 +228,9 @@ describe('ChatSession approvals from any view of the chat', () => {
       ['an unclaimed sender', null],
     ])('notifies in every window when %s asked, since no window sent it', async (_who, origin) => {
       const orchestrator = fakeOrchestrator();
-      new ChatSession(orchestrator as unknown as ChatOrchestrator, undefined, 'tab-2');
+      new ChatSession(orchestrator as unknown as ChatOrchestrator, undefined, 'tab-2', attention);
 
+      await vi.waitFor(() => expect(orchestrator.observe).toHaveBeenCalledOnce());
       orchestrator.observeHandlers[0]!.onChunk(ask('r4', origin));
       await vi.waitFor(() => expect(shown).toEqual(['Funky Octopus needs approval']));
     });

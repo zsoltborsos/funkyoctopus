@@ -222,7 +222,7 @@ function renderChat(
     </ContainerProvider>
   );
   const { unmount } = render(panel);
-  return { sink, unmount, remount: () => render(panel), session: container.resolve(CHAT_SESSION) };
+  return { sink, unmount, remount: () => render(panel), session: container.resolve(CHAT_SESSION), preferences };
 }
 
 describe('ChatPanel', () => {
@@ -586,11 +586,13 @@ describe('ChatPanel', () => {
       { kind: 'text', delta: 'turn continues' },
     ];
     const approved = renderChat(chunks);
+    act(() => approved.preferences.update({ notifyChat: true }));
     await user.type(screen.getByRole('textbox', { name: 'Message' }), 'deploy');
     await user.click(screen.getByRole('button', { name: 'SEND' }));
     expect(screen.getByText('turn continues')).toBeInTheDocument();
     expect(notification).toHaveBeenCalledWith('Funky Octopus needs approval', {
       body: 'Vault escalation: /srv/prod',
+      tag: 'approval-1',
     });
     await user.click(screen.getByRole('button', { name: 'APPROVE' }));
     expect(approved.sink.approvals).toEqual([{ requestId: 'approval-1', approved: true }]);

@@ -102,14 +102,6 @@ const nextId = (): string => {
   return `m${seq}`;
 };
 
-async function notifyVault(target: string): Promise<void> {
-  if (typeof Notification === 'undefined') return;
-  if (Notification.permission === 'default') await Notification.requestPermission();
-  if (Notification.permission === 'granted') {
-    new Notification('Funky Octopus needs approval', { body: `Vault escalation: ${target}` });
-  }
-}
-
 /**
  * The live chat conversation, owned by the container rather than by the panel.
  *
@@ -337,7 +329,9 @@ export class ChatSession {
             this.ingestCustomEvent(chunk, true);
             return;
           }
-          if (chunk.kind === 'approval-request') void notifyVault(chunk.target);
+          if (chunk.kind === 'approval-request') {
+            this.attention?.approvalRequested(this.orchestrator.chatId, chunk.requestId, chunk.target);
+          }
           if (chunk.kind === 'usage') {
             this.set({
               ...this.snapshot,
@@ -737,14 +731,16 @@ export class ChatSession {
       target: chunk.target,
       ...(chunk.args !== undefined ? { args: chunk.args } : {}),
     };
-    // The window that sent the turn notifies from its own stream; when no browser
-    // window sent it (the CLI, an agent run, an unclaimed sender), every window does.
+    // The sending window handles notification in its own stream; when no browser
+    // window sent the turn (CLI, agent run, unclaimed sender), every eligible window notifies.
     const sentByAWindow =
       chunk.origin !== null &&
       chunk.origin !== undefined &&
       chunk.origin !== 'agent' &&
       !chunk.origin.startsWith(CLI_CLIENT_PREFIX);
-    if (!sentByAWindow) void notifyVault(chunk.target);
+    if (!sentByAWindow) {
+      this.attention?.approvalRequested(this.orchestrator.chatId, chunk.requestId, chunk.target);
+    }
     // A run the engine started itself is already streaming into its own message.
     if (chunk.origin === 'agent' && this.agentMessageId) {
       this.updateMessage(this.agentMessageId, (item) => reduceChatChunk(item, request));
