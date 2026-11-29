@@ -11,7 +11,7 @@ export interface TurnAttentionTicket {
 }
 
 /**
- * Browser-only attention policy for chat and crew completion.
+ * Browser-only attention policy for chat and crew completion and Vault approvals.
  *
  * ChatSession supplies only events from its live ingestion paths. This class
  * owns the browser conditions, notification click action, turn de-duplication,
@@ -81,6 +81,15 @@ export class ChatAttentionNotifications {
     }
   }
 
+  approvalRequested(chatId: string, requestId: string, target: string): void {
+    if (
+      !this.preferences.get().notifyChat ||
+      typeof Notification === 'undefined' ||
+      Notification.permission !== 'granted'
+    ) return;
+    this.show('Funky Octopus needs approval', `Vault escalation: ${target}`, chatId, requestId);
+  }
+
   private canNotify(): boolean {
     return (
       this.preferences.get().notifyChat &&
@@ -90,8 +99,8 @@ export class ChatAttentionNotifications {
     );
   }
 
-  private show(title: string, body: string, chatId: string): void {
-    const notification = new Notification(title, { body });
+  private show(title: string, body: string, chatId: string, tag?: string): void {
+    const notification = new Notification(title, tag === undefined ? { body } : { body, tag });
     notification.onclick = (): void => {
       window.focus();
       // Showing another tab mounts its panel: the scroll waits for that one.

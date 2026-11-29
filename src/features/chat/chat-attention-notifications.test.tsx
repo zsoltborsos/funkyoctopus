@@ -16,6 +16,7 @@ import type { CrewTransition } from './crew-ledger.ts';
 interface CapturedNotification {
   title: string;
   body: string | undefined;
+  tag?: string;
   onclick: (() => void) | null;
 }
 
@@ -30,8 +31,9 @@ function notifications(
     static requestPermission = requestPermission;
     onclick: (() => void) | null = null;
     constructor(title: string, options?: NotificationOptions) {
-      captured.push({ title, body: options?.body, onclick: null });
-      const record = captured.at(-1)!;
+      const record: CapturedNotification = { title, body: options?.body, onclick: null };
+      if (options?.tag !== undefined) record.tag = options.tag;
+      captured.push(record);
       Object.defineProperty(this, 'onclick', {
         get: () => record.onclick,
         set: (value: (() => void) | null) => {
@@ -148,6 +150,91 @@ describe('chat attention preferences', () => {
     });
     await userEvent.click(toggle);
     expect(service.get().notifyChat).toBe(false);
+  });
+});
+
+describe('approval attention', () => {
+  it('notifies an approval only when chat notifications are on', () => {
+    const prefs = new PreferencesService(new MemoryStorageAdapter());
+    const attention = new ChatAttentionNotifications(prefs);
+    const { captured } = notifications();
+    attention.approvalRequested('chat-1', 'approval-1', '/srv/prod');
+    expect(captured).toEqual([]);
+
+    prefs.update({ notifyChat: true });
+    attention.approvalRequested('chat-1', 'approval-1', '/srv/prod');
+    expect(captured).toHaveLength(1);
+    expect(captured[0]).toMatchObject({
+      title: 'Funky Octopus needs approval',
+      body: 'Vault escalation: /srv/prod',
+    });
+
+    for (const permission of ['default', 'denied'] as const) {
+      const note = notifications(permission);
+      attention.approvalRequested('chat-1', 'approval-1', '/srv/prod');
+      expect(note.captured).toEqual([]);
+    }
+
+    vi.stubGlobal('Notification', undefined);
+    expect(() => attention.approvalRequested('chat-1', 'approval-1', '/srv/prod')).not.toThrow();
+  });
+
+  it('never requests notification permission for an approval', () => {
+    const prefs = new PreferencesService(new MemoryStorageAdapter());
+    prefs.update({ notifyChat: true });
+    const attention = new ChatAttentionNotifications(prefs);
+
+    for (const permission of ['default', 'granted'] as const) {
+      const note = notifications(permission, 'granted');
+      attention.approvalRequested('chat-1', 'approval-1', '/srv/prod');
+      expect(note.requestPermission).not.toHaveBeenCalled();
+    }
+  });
+
+  it('notifies an approval while the page is visible', () => {
+    hidden(false);
+    const { captured } = notifications();
+    const prefs = new PreferencesService(new MemoryStorageAdapter());
+    prefs.update({ notifyChat: true });
+    const attention = new ChatAttentionNotifications(prefs);
+
+    attention.approvalRequested('chat-1', 'approval-1', '/srv/prod');
+    const ticket = attention.beginTurnEnded('chat-1', null);
+    attention.finishTurnEnded(ticket, [], 'Chat title');
+
+    expect(captured.map((item) => item.title)).toEqual(['Funky Octopus needs approval']);
+  });
+
+  it('opens the chat when an approval notification is clicked', () => {
+    const focus = vi.spyOn(window, 'focus').mockImplementation(() => undefined);
+    const { captured } = notifications();
+    const prefs = new PreferencesService(new MemoryStorageAdapter());
+    prefs.update({ notifyChat: true });
+    const attention = new ChatAttentionNotifications(prefs);
+    const openChat = vi.fn(() => false);
+    attention.start(openChat);
+
+    attention.approvalRequested('chat-1', 'approval-1', '/srv/prod');
+    captured[0]?.onclick?.();
+
+    expect(focus).toHaveBeenCalledOnce();
+    expect(openChat).toHaveBeenCalledExactlyOnceWith('chat-1');
+  });
+
+  it('tags an approval notification with its request id', () => {
+    hidden();
+    const { captured } = notifications();
+    const prefs = new PreferencesService(new MemoryStorageAdapter());
+    prefs.update({ notifyChat: true });
+    const attention = new ChatAttentionNotifications(prefs);
+
+    attention.approvalRequested('chat-1', 'approval-1', '/srv/prod');
+    const ticket = attention.beginTurnEnded('chat-1', null);
+    attention.finishTurnEnded(ticket, [], 'Chat title');
+
+    expect(captured.map((item) => item.title)).toEqual(['Funky Octopus needs approval', 'FO: turn finished']);
+    expect(captured[0]?.tag).toBe('approval-1');
+    expect(captured[1]).not.toHaveProperty('tag');
   });
 });
 
