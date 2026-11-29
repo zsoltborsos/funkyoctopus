@@ -87,7 +87,11 @@ export class ChatAttentionNotifications {
       typeof Notification === 'undefined' ||
       Notification.permission !== 'granted'
     ) return;
-    this.show('Funky Octopus needs approval', `Vault escalation: ${target}`, chatId, requestId);
+    try {
+      this.show('Funky Octopus needs approval', `Vault escalation: ${target}`, chatId, requestId);
+    } catch {
+      // Some browsers reject construction even with permission. The inline card must still be shown.
+    }
   }
 
   private canNotify(): boolean {

@@ -609,6 +609,47 @@ describe('ChatPanel', () => {
     vi.unstubAllGlobals();
   });
 
+  it.each(['turn', 'observe'] as const)(
+    'keeps an approval answerable inline when desktop delivery fails on the %s stream',
+    async (stream) => {
+      const { preferences, session, sink } = renderChat([], [], false, { hang: true });
+      await act(() => {
+        preferences.update({ notifyChat: true });
+        if (stream === 'turn') session.send('deploy');
+        return Promise.resolve();
+      });
+      if (stream === 'observe') await vi.waitFor(() => expect(sink.observeHandlers[0]).toBeDefined());
+      const handlers = stream === 'turn' ? sink.sendHandlers[0]! : sink.observeHandlers[0]!;
+
+      const attempted = vi.fn();
+      vi.stubGlobal('Notification', class {
+        static readonly permission = 'granted';
+        constructor() {
+          attempted();
+          throw new TypeError('Notification constructor is not supported');
+        }
+      });
+      try {
+        act(() => handlers.onChunk({
+          kind: 'approval-request',
+          requestId: 'approval-1',
+          callId: 'call-1',
+          tool: 'bash',
+          target: '/srv/prod',
+          ...(stream === 'observe' ? { origin: 'agent' } : {}),
+        }));
+      } finally {
+        vi.unstubAllGlobals();
+      }
+
+      expect(attempted).toHaveBeenCalledOnce();
+      expect(screen.getByRole('button', { name: 'DENY' })).toBeEnabled();
+      await userEvent.click(screen.getByRole('button', { name: 'APPROVE' }));
+      expect(sink.approvals).toEqual([{ requestId: 'approval-1', approved: true }]);
+      expect(await screen.findByText('approved')).toBeInTheDocument();
+    },
+  );
+
   it('forwards the picked model and effort with the turn', async () => {
     const user = userEvent.setup();
     const { sink } = renderChat('ok', [
