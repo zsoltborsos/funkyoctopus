@@ -109,9 +109,10 @@ export function ScoutedDrafts({
     patchRow(key, { pending: true, error: null });
     try {
       const { closedChat } = await queueWithOrigin(workflow, orchestrator, draft.path);
-      setQueueNotice(closedChat ? QUEUED_WITHOUT_ORIGIN : null);
       remove(draft);
       await onQueueSuccess();
+      // The queue's own status refresh must not clear its success notice.
+      setQueueNotice(closedChat ? QUEUED_WITHOUT_ORIGIN : null);
     } catch (error) {
       patchRow(key, { pending: false, error: errorText(error) });
     }

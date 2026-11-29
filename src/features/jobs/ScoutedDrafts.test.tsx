@@ -266,6 +266,37 @@ describe('ScoutedDrafts', () => {
     expect(screen.queryByText(QUEUED_WITHOUT_ORIGIN)).not.toBeInTheDocument();
   });
 
+  it('keeps the closed-chat notice through the queue success refresh but clears it on a later refresh', async () => {
+    const user = userEvent.setup();
+    const { rerender, container, onQueueSuccess, drafts, queue } = setup({
+      currentChat: vi.fn().mockRejectedValue(new WireCallError('no chat x', CHAT_NOT_FOUND)),
+    });
+    const refresh = () => rerender(
+      <ContainerProvider container={container}>
+        <ShellProvider>
+          <ScoutedDrafts refreshToken={makeHelmraiserStatus()} onQueueSuccess={onQueueSuccess} />
+        </ShellProvider>
+      </ContainerProvider>,
+    );
+    // Like jobs.refresh: publish a new status before the success callback resolves.
+    onQueueSuccess.mockImplementationOnce(() => {
+      refresh();
+      return Promise.resolve();
+    });
+    const first = await screen.findByRole('article', { name: /Cache expensive/ });
+    await user.click(within(first).getByRole('button', { name: 'QUEUE' }));
+    await user.click(within(first).getByRole('button', { name: 'CONFIRM QUEUE' }));
+    await waitFor(() => expect(drafts).toHaveBeenCalledTimes(2));
+    expect(queue).toHaveBeenCalledExactlyOnceWith(PATH_A, undefined);
+    expect(onQueueSuccess).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('article', { name: /Cache expensive/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(QUEUED_WITHOUT_ORIGIN);
+
+    refresh();
+    await waitFor(() => expect(drafts).toHaveBeenCalledTimes(3));
+    expect(screen.queryByText(QUEUED_WITHOUT_ORIGIN)).not.toBeInTheDocument();
+  });
+
   it('clears the closed-chat notice on a status refresh', async () => {
     const user = userEvent.setup();
     const { rerender, container, onQueueSuccess } = setup({
