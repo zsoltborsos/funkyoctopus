@@ -104,9 +104,6 @@ Remaining:
 
 ## Queued in Helmraiser
 
-- `test-turn-notification-waits-for-transcript` (tests-lens scout, 2026-11-30): the
-  turn-notification test holds the transcript read open and proves delivery waits for
-  it. Test-only.
 
 ## Later (headlines only)
 
