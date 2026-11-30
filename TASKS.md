@@ -102,9 +102,6 @@ Remaining:
 - T7.5 Extract the Claude frame router from `ClaudeCodeChat` (router only,
   behaviour unchanged). Startable: the T7 queue has landed (2026-11-29).
 
-## Queued in Helmraiser
-
-
 ## Later (headlines only)
 
 - Chat fork (pi and Claude tabs).
