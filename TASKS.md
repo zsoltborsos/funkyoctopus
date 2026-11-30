@@ -102,6 +102,11 @@ Remaining:
 - T7.5 Extract the Claude frame router from `ClaudeCodeChat` (router only,
   behaviour unchanged). Startable: the T7 queue has landed (2026-11-29).
 
+## Queued in Helmraiser
+
+- `test-approval-replay-desktop-dedup` (tests-lens scout, 2026-11-30): a replayed approval
+  shows one card and one desktop alert. Test-only.
+
 ## Later (headlines only)
 
 - Chat fork (pi and Claude tabs).
