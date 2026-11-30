@@ -259,9 +259,13 @@ describe('ChatSession approvals from any view of the chat', () => {
     expect(session.getSnapshot()).toBe(before);
   });
 
-  it('leaves its own turn’s approval to the turn stream, and never shows one twice', () => {
+  it('leaves its own turn’s approval to the turn stream, and never shows one twice', async () => {
     const orchestrator = fakeOrchestrator();
-    const session = new ChatSession(orchestrator as unknown as ChatOrchestrator, undefined, 'tab-1');
+    const preferences = new PreferencesService(new MemoryStorageAdapter());
+    preferences.update({ notifyChat: false });
+    const attention = new ChatAttentionNotifications(preferences);
+    const session = new ChatSession(orchestrator as unknown as ChatOrchestrator, undefined, 'tab-1', attention);
+    await vi.waitFor(() => expect(orchestrator.observe).toHaveBeenCalledOnce());
     session.send('deploy');
     const turn = orchestrator.sendHandlers[0]!;
 
@@ -273,6 +277,26 @@ describe('ChatSession approvals from any view of the chat', () => {
     orchestrator.observeHandlers[0]!.onChunk(ask('r2', 'tab-9'));
 
     expect(approvalSteps(session).map((step) => step.requestId)).toEqual(['r2']);
+
+    preferences.update({ notifyChat: true });
+    const titles: string[] = [];
+    vi.stubGlobal('Notification', class {
+      static permission = 'granted';
+      constructor(title: string) {
+        titles.push(title);
+      }
+    });
+    try {
+      const replayed = ask('r3', 'agent');
+      const observer = orchestrator.observeHandlers[0]!;
+      observer.onChunk(replayed);
+      observer.onChunk(replayed);
+
+      expect(approvalSteps(session).map((step) => step.requestId)).toEqual(['r2', 'r3']);
+      expect(titles, 'replayed approval must not notify twice').toEqual(['Funky Octopus needs approval']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
