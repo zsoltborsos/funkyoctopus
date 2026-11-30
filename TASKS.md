@@ -102,6 +102,12 @@ Remaining:
 - T7.5 Extract the Claude frame router from `ClaudeCodeChat` (router only,
   behaviour unchanged). Startable: the T7 queue has landed (2026-11-29).
 
+## Queued in Helmraiser
+
+- `test-input-history-cap-independent-oracle` (tests-lens scout, 2026-11-30): the
+  input-history cap test pins the literal 200-entry limit instead of deriving it from
+  `INPUT_HISTORY_CAP`. Test-only.
+
 ## Later (headlines only)
 
 - Chat fork (pi and Claude tabs).
