@@ -107,6 +107,9 @@ Remaining:
 - `test-input-history-cap-independent-oracle` (tests-lens scout, 2026-11-30): the
   input-history cap test pins the literal 200-entry limit instead of deriving it from
   `INPUT_HISTORY_CAP`. Test-only.
+- `test-turn-notification-waits-for-transcript` (tests-lens scout, 2026-11-30): the
+  turn-notification test holds the transcript read open and proves delivery waits for
+  it. Test-only.
 
 ## Later (headlines only)
 
