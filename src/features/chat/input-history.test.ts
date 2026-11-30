@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MemoryStorageAdapter } from '@shared/storage/memory-storage.adapter.ts';
 import {
-  INPUT_HISTORY_CAP,
   InputHistoryService,
   caretOnFirstLine,
   caretOnLastLine,
@@ -32,9 +31,10 @@ describe('InputHistoryService', () => {
 
   it('caps the history, dropping the oldest', () => {
     const h = new InputHistoryService(new MemoryStorageAdapter());
-    for (let i = 0; i < INPUT_HISTORY_CAP + 5; i++) h.record(`m${i}`);
-    expect(h.list()).toHaveLength(INPUT_HISTORY_CAP);
+    for (let i = 0; i < 205; i++) h.record(`m${i}`);
+    expect(h.list()).toHaveLength(200);
     expect(h.list()[0]).toBe('m5');
+    expect(h.list().at(-1)).toBe('m204');
   });
 
   it('tolerates a corrupt stored shape', () => {
