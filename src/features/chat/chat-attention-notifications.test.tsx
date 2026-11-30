@@ -273,9 +273,25 @@ describe('turn-finished attention', () => {
     await session.refresh();
 
     for (const origin of ['other-client', 'agent']) {
+      const notificationsBefore = note.captured.length;
+      const readsBefore = fake.transcript.mock.calls.length;
+      let releaseTranscript!: (items: ChatTimelineItem[]) => void;
+      const pendingTranscript = new Promise<ChatTimelineItem[]>((resolve) => {
+        releaseTranscript = resolve;
+      });
+      fake.transcript.mockReturnValueOnce(pendingTranscript);
+
       observed.onChunk({ kind: 'turn-started', origin });
       observed.onChunk({ kind: 'turn-ended', origin });
-      await settle();
+
+      try {
+        await vi.waitFor(() => expect(fake.transcript).toHaveBeenCalledTimes(readsBefore + 1));
+        expect(note.captured, 'notification must wait for this turn transcript').toHaveLength(notificationsBefore);
+      } finally {
+        releaseTranscript(timeline);
+      }
+
+      await vi.waitFor(() => expect(note.captured).toHaveLength(notificationsBefore + 1));
     }
 
     expect(note.captured.map((item) => [item.title, item.body])).toEqual([
