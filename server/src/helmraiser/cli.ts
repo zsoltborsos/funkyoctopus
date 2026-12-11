@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises';
 import { nodeSpawn, runCommand, type SpawnFn } from '../util/run-command.ts';
 import { config } from '../config.ts';
 import { setBackend } from '../health.ts';
@@ -272,10 +273,40 @@ function toReport(since: HelmraiserReportWindow, raw: RawReport): HelmraiserRepo
  */
 export const MISSING_RECHECK_MS = 60_000;
 
-/** Seams of `HelmraiserCli` that tests replace: the clock, and where the one missing-CLI line goes. */
+/**
+ * Each `helmraiser status` is a Python start-up costing about 0.5 s of CPU, and
+ * the browser (5 s), health probe (15 s) and watcher (30 s) all read it. A
+ * result younger than this is served from memory whatever has changed.
+ */
+export const STATUS_REUSE_MS = 15_000;
+
+/**
+ * After `STATUS_REUSE_MS` a result is still served while Helmraiser's
+ * `status.json` (its `status_path`) keeps the mtime it had right after the read:
+ * the worker and the CLI's mutating commands rewrite that file on every change.
+ * Past this age the CLI is read again regardless, so an idle Helmraiser costs
+ * about one CLI call a minute.
+ */
+export const STATUS_MAX_AGE_MS = 60_000;
+
+/** `status.json`'s mtime in ms, or null when it cannot be read. */
+export type StatusMtime = (path: string) => Promise<number | null>;
+
+const statusMtime: StatusMtime = (path) => stat(path).then((stats) => stats.mtimeMs, () => null);
+
+/** Seams of `HelmraiserCli` that tests replace: the clock, where the one missing-CLI line goes, and the `status.json` stat. */
 export interface HelmraiserCliOptions {
   now?: () => number;
   warn?: (message: string) => void;
+  statusMtime?: StatusMtime;
+}
+
+interface CachedStatus {
+  status: HelmraiserStatus;
+  /** When the read finished. */
+  at: number;
+  /** `status.json`'s mtime just after the read (which rewrites it); null when unknown. */
+  mtime: number | null;
 }
 
 /**
@@ -286,19 +317,30 @@ export interface HelmraiserCliOptions {
 export class HelmraiserCli {
   private readonly now: () => number;
   private readonly warn: (message: string) => void;
+  private readonly statusMtime: StatusMtime;
 
   constructor(
     private readonly runner: HelmraiserJsonRunner = runHelmraiserJson,
     /** Awaited before every action (never before `status`), e.g. the Vault guard. */
     private readonly beforeSpawn?: (args: string[]) => Promise<void>,
-    { now = Date.now, warn = console.warn }: HelmraiserCliOptions = {},
+    { now = Date.now, warn = console.warn, statusMtime: mtime = statusMtime }: HelmraiserCliOptions = {},
   ) {
     this.now = now;
     this.warn = warn;
+    this.statusMtime = mtime;
   }
 
-  /** The read in flight; the watcher, health probe and RPC each poll on their own timer. */
-  private statusRead: Promise<HelmraiserStatus> | null = null;
+  /**
+   * The answer in progress, shared by the watcher, health probe and RPC, which
+   * each poll on their own timer; `generation` is the one it was started in.
+   */
+  private statusRead: { promise: Promise<HelmraiserStatus>; generation: number } | null = null;
+
+  /** The last successful read; dropped on a failed read or an invalidation. */
+  private cachedStatus: CachedStatus | null = null;
+
+  /** Bumped by `invalidateStatus`, so a read started before it is not reused or cached. */
+  private statusGeneration = 0;
 
   /** When and how the last `status` found the CLI missing; null while it is there. */
   private missing: { at: number; error: Error } | null = null;
@@ -356,26 +398,59 @@ export class HelmraiserCli {
   }
 
   /**
-   * Concurrent callers share one `helmraiser status` child rather than each
-   * spawning one. A CLI found missing answers from memory for `MISSING_RECHECK_MS`.
+   * Concurrent callers share one answer rather than each spawning a child, and
+   * a recent result is reused (`STATUS_REUSE_MS`, `STATUS_MAX_AGE_MS`). A CLI
+   * found missing answers from memory for `MISSING_RECHECK_MS`.
    */
   status(): Promise<HelmraiserStatus> {
     if (this.missing !== null && this.now() - this.missing.at < MISSING_RECHECK_MS) {
       return Promise.reject(this.missing.error);
     }
-    this.statusRead ??= this.readStatus().finally(() => {
-      this.statusRead = null;
-    });
-    return this.statusRead;
+    if (this.statusRead?.generation !== this.statusGeneration) {
+      const generation = this.statusGeneration;
+      const promise = this.currentStatus(generation).finally(() => {
+        if (this.statusRead?.promise === promise) this.statusRead = null;
+      });
+      this.statusRead = { promise, generation };
+    }
+    return this.statusRead.promise;
   }
 
-  private async readStatus(): Promise<HelmraiserStatus> {
+  /**
+   * Drops the remembered status, so the next `status()` reads the CLI. Called
+   * after every change FunkyOctopus makes, which the UI re-reads at once.
+   */
+  invalidateStatus(): void {
+    this.cachedStatus = null;
+    this.statusGeneration += 1;
+  }
+
+  private async currentStatus(generation: number): Promise<HelmraiserStatus> {
+    const cached = this.cachedStatus;
+    if (cached !== null && await this.stillCurrent(cached) && this.cachedStatus === cached) {
+      return cached.status;
+    }
+    return this.readStatus(generation);
+  }
+
+  private async stillCurrent(cached: CachedStatus): Promise<boolean> {
+    const age = this.now() - cached.at;
+    if (age < STATUS_REUSE_MS) return true;
+    if (age >= STATUS_MAX_AGE_MS || cached.mtime === null) return false;
+    return await this.statusMtime(cached.status.status_path) === cached.mtime;
+  }
+
+  private async readStatus(generation: number): Promise<HelmraiserStatus> {
     try {
       const status = await this.runner<HelmraiserStatus>(['status', '--json']);
       this.missing = null;
       setBackend('helmraiser', 'up');
+      // Older Helmraiser has no `status_path`: then only the reuse window applies.
+      const mtime = typeof status.status_path === 'string' ? await this.statusMtime(status.status_path) : null;
+      if (generation === this.statusGeneration) this.cachedStatus = { status, at: this.now(), mtime };
       return status;
     } catch (error) {
+      this.cachedStatus = null;
       if (error instanceof Error && wireErrorCode(error) === UNAVAILABLE_CODES.helmraiser) {
         this.missing = { at: this.now(), error };
         setBackend('helmraiser', 'not_installed');
@@ -511,7 +586,11 @@ export class HelmraiserCli {
 
   /** Every action passes the guard before anything is spawned. */
   private async action<T>(args: string[], options?: RunHelmraiserJsonOptions): Promise<T> {
-    if (this.beforeSpawn) await this.beforeSpawn(args);
-    return this.runner<T>(args, options);
+    try {
+      if (this.beforeSpawn) await this.beforeSpawn(args);
+      return await this.runner<T>(args, options);
+    } finally {
+      this.invalidateStatus();
+    }
   }
 }

@@ -46,13 +46,14 @@ function setup(run: LbCliRunner = fakeRegistry().run, helmraiserDataDir?: string
   const log = vi.fn().mockResolvedValue({ events: [], truncated: false });
   const retry = vi.fn().mockResolvedValue({ retried: 'blocked: x', run_id: 'r', status: 'resuming', stage: 'verify', worker_serves_project: true });
   const rework = vi.fn().mockResolvedValue({ reworked: 'merge', run_id: 'r', status: 'resuming', stage: 'implement', worker_serves_project: true });
+  const invalidateStatus = vi.fn();
   const factory = { abort } as unknown as HelmraiserFactory;
-  const cli = { status, report, stats, drafts, requestScouts, cancelScouts, approve, reject, startWorker, stopWorker, pause, resume, draft, propose, queue, dropDraft, queueRemove, log, retry, rework } as unknown as HelmraiserCli;
+  const cli = { invalidateStatus, status, report, stats, drafts, requestScouts, cancelScouts, approve, reject, startWorker, stopWorker, pause, resume, draft, propose, queue, dropDraft, queueRemove, log, retry, rework } as unknown as HelmraiserCli;
   const registry = new MethodRegistry();
   registerWorkflowSeam(registry, factory, cli, run, helmraiserDataDir);
   return {
     registry,
-    spies: { abort, status, report, stats, drafts, requestScouts, cancelScouts, approve, reject, startWorker, stopWorker, pause, resume, draft, propose, queue, dropDraft, queueRemove, log, retry, rework },
+    spies: { abort, invalidateStatus, status, report, stats, drafts, requestScouts, cancelScouts, approve, reject, startWorker, stopWorker, pause, resume, draft, propose, queue, dropDraft, queueRemove, log, retry, rework },
   };
 }
 
@@ -513,11 +514,12 @@ describe('workflow seam', () => {
     }
   });
 
-  it('routes exact-run abort to the factory', async () => {
+  it('routes exact-run abort to the factory, then drops the cached status', async () => {
     const { registry, spies } = setup();
     const target = { projectPath: '/workspace/project', runId: 'a1' };
     await handler(registry, 'helmraiser.abort')(target);
     expect(spies.abort).toHaveBeenCalledWith(target);
+    expect(spies.invalidateStatus).toHaveBeenCalledTimes(1);
   });
 
   it('rejects malformed abort before the factory', () => {

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 
-import { runHelmraiserJson, HelmraiserCli, MISSING_RECHECK_MS } from './cli.ts';
+import { runHelmraiserJson, HelmraiserCli, MISSING_RECHECK_MS, STATUS_MAX_AGE_MS, STATUS_REUSE_MS } from './cli.ts';
 import { DEFAULT_KILL_GRACE_MS, type SpawnFn } from '../util/run-command.ts';
 import type { HelmraiserStatus } from '../../../src/shared/transport/protocol.ts';
 import { WireCallError } from '../../../src/shared/transport/errors.ts';
@@ -506,18 +506,27 @@ describe('runHelmraiserJson with tailLines (JSONL output)', () => {
 });
 
 describe('HelmraiserCli.status', () => {
+  /** The fixture's `status_path` is a real runtime path: no test may stat it. */
+  const noFile = () => Promise.resolve(null);
+
   it('passes through older status and unknown extra fields', async () => {
     const older = { ...fixture };
     delete older.scouts;
     const future = { ...fixture, future_field: true };
-    const cli = new HelmraiserCli(vi.fn().mockResolvedValueOnce(older).mockResolvedValueOnce(future));
+    let clock = 0;
+    const cli = new HelmraiserCli(
+      vi.fn().mockResolvedValueOnce(older).mockResolvedValueOnce(future),
+      undefined,
+      { now: () => clock, statusMtime: noFile },
+    );
     await expect(cli.status()).resolves.toEqual(older);
+    clock += STATUS_REUSE_MS;
     await expect(cli.status()).resolves.toEqual(future);
   });
   it('parses Helmraiser *_count fields without legacy top-level keys and marks the backend up', async () => {
     setBackend('helmraiser', 'unknown');
     const runner = vi.fn().mockResolvedValue(fixture);
-    const cli = new HelmraiserCli(runner);
+    const cli = new HelmraiserCli(runner, undefined, { statusMtime: noFile });
 
     const status = await cli.status();
     expect(status).toEqual(fixture);
@@ -551,7 +560,7 @@ describe('HelmraiserCli.status', () => {
     const runner = vi.fn()
       .mockRejectedValueOnce(gone)
       .mockResolvedValueOnce(fixture);
-    const cli = new HelmraiserCli(runner, undefined, { now: () => clock, warn: () => undefined });
+    const cli = new HelmraiserCli(runner, undefined, { now: () => clock, warn: () => undefined, statusMtime: noFile });
 
     await expect(cli.status()).rejects.toBe(gone);
     // The browser (5 s), the health probe (15 s) and the watcher (30 s) all land in the window.
@@ -583,12 +592,13 @@ describe('HelmraiserCli.status', () => {
     expect(warn).toHaveBeenCalledWith('[helmraiser] not installed (gone): the Helmraiser view is off; looking again every 60 s');
   });
 
-  it('shares one in-flight read between concurrent callers, then reads afresh', async () => {
+  it('shares one in-flight read between concurrent callers, then reads afresh once the result is stale', async () => {
+    let clock = 0;
     let finish: (status: HelmraiserStatus) => void = () => undefined;
     const runner = vi.fn()
       .mockReturnValueOnce(new Promise<HelmraiserStatus>((resolve) => { finish = resolve; }))
       .mockResolvedValueOnce(fixture);
-    const cli = new HelmraiserCli(runner);
+    const cli = new HelmraiserCli(runner, undefined, { now: () => clock, statusMtime: noFile });
 
     const first = cli.status();
     const second = cli.status();
@@ -596,8 +606,122 @@ describe('HelmraiserCli.status', () => {
     await expect(Promise.all([first, second])).resolves.toEqual([fixture, fixture]);
     expect(runner).toHaveBeenCalledTimes(1);
 
+    clock += STATUS_REUSE_MS;
     await cli.status();
     expect(runner).toHaveBeenCalledTimes(2);
+  });
+
+  describe('status cache', () => {
+    /** A `status.json` whose mtime the test moves; every stat is recorded. */
+    function statusFile(start = 1) {
+      const file = { mtime: start as number | null, stat: vi.fn((path: string) => Promise.resolve(path === fixture.status_path ? file.mtime : null)) };
+      return file;
+    }
+
+    function setup(file = statusFile()) {
+      const clock = { now: 0 };
+      const runner = vi.fn().mockResolvedValue(fixture);
+      const cli = new HelmraiserCli(runner, undefined, { now: () => clock.now, statusMtime: file.stat });
+      return { clock, runner, cli, file };
+    }
+
+    it('serves a result younger than the reuse window without spawning or statting', async () => {
+      const { clock, runner, cli, file } = setup();
+      await cli.status();
+      file.stat.mockClear();
+      file.mtime = 2;
+      clock.now += STATUS_REUSE_MS - 1;
+      await expect(cli.status()).resolves.toEqual(fixture);
+      expect(runner).toHaveBeenCalledTimes(1);
+      expect(file.stat).not.toHaveBeenCalled();
+    });
+
+    it('keeps serving past the reuse window while status.json is unchanged, until the max age', async () => {
+      const { clock, runner, cli } = setup();
+      await cli.status();
+      clock.now += STATUS_MAX_AGE_MS - 1;
+      await cli.status();
+      expect(runner).toHaveBeenCalledTimes(1);
+      clock.now += 1;
+      await cli.status();
+      expect(runner).toHaveBeenCalledTimes(2);
+    });
+
+    it('reads again past the reuse window once status.json has been rewritten', async () => {
+      const { clock, runner, cli, file } = setup();
+      await cli.status();
+      clock.now += STATUS_REUSE_MS;
+      file.mtime = 2;
+      await cli.status();
+      expect(runner).toHaveBeenCalledTimes(2);
+      // The baseline is the mtime after that read, so it does not invalidate itself.
+      clock.now += STATUS_REUSE_MS;
+      await cli.status();
+      expect(runner).toHaveBeenCalledTimes(2);
+    });
+
+    it('falls back to the reuse window when status.json cannot be read', async () => {
+      const { clock, runner, cli } = setup(statusFile(null as unknown as number));
+      await cli.status();
+      clock.now += STATUS_REUSE_MS;
+      await cli.status();
+      expect(runner).toHaveBeenCalledTimes(2);
+    });
+
+    it('a health probe, watcher and UI polling an idle Helmraiser spawn about once a minute', async () => {
+      const { clock, runner, cli } = setup();
+      for (let second = 0; second < 300; second += 5) {
+        clock.now = second * 1000;
+        await cli.status();
+      }
+      expect(runner).toHaveBeenCalledTimes(5);
+    });
+
+    it('callers arriving during the stat share one spawn', async () => {
+      const { clock, runner, cli, file } = setup();
+      await cli.status();
+      clock.now += STATUS_REUSE_MS;
+      file.mtime = 2;
+      await Promise.all([cli.status(), cli.status(), cli.status()]);
+      expect(runner).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps no result from a failed read', async () => {
+      const { clock, runner, cli } = setup();
+      await cli.status();
+      clock.now += STATUS_MAX_AGE_MS;
+      runner.mockRejectedValueOnce(new WireCallError('boom', 'helmraiser_cli_error'));
+      await expect(cli.status()).rejects.toMatchObject({ code: 'helmraiser_cli_error' });
+      await cli.status();
+      expect(runner).toHaveBeenCalledTimes(3);
+    });
+
+    it('reads afresh after any action, even one that failed', async () => {
+      const { runner, cli } = setup();
+      await cli.status();
+      await cli.approve('run-1');
+      await cli.status();
+      expect(runner.mock.calls.map(([args]) => (args as string[])[0])).toEqual(['status', 'approve', 'status']);
+
+      runner.mockRejectedValueOnce(new WireCallError('nope', 'helmraiser_cli_error'));
+      await expect(cli.reject('run-1')).rejects.toMatchObject({ code: 'helmraiser_cli_error' });
+      await cli.status();
+      expect(runner).toHaveBeenCalledTimes(5);
+    });
+
+    it('does not hand a read started before an invalidation to a later caller, nor cache it', async () => {
+      let finish: (status: HelmraiserStatus) => void = () => undefined;
+      const { runner, cli } = setup();
+      runner.mockReturnValueOnce(new Promise<HelmraiserStatus>((resolve) => { finish = resolve; }));
+      const before = cli.status();
+      cli.invalidateStatus();
+      const after = cli.status();
+      finish(fixture);
+      await Promise.all([before, after]);
+      expect(runner).toHaveBeenCalledTimes(2);
+      await cli.status();
+      expect(runner).toHaveBeenCalledTimes(2);
+    });
   });
 });
 

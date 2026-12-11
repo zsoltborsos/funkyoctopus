@@ -90,7 +90,7 @@ export function registerWorkflowSeam(
       const { projects, lens } = params;
       return lens === undefined ? cli.cancelScouts(projects) : cli.cancelScouts(projects, lens);
     })
-    .call('helmraiser.abort', (params) => factory.abort(params))
+    .call('helmraiser.abort', (params) => factory.abort(params).finally(() => cli.invalidateStatus()))
     .call('helmraiser.plan', (params) => readHelmraiserPlan(params.runId, helmraiserDataDir))
     .call('helmraiser.runReview', (params) => readHelmraiserRunReview(params.runId, helmraiserDataDir))
     .call('helmraiser.log', (params) => {
