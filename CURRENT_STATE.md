@@ -256,11 +256,14 @@ Nothing above is stubbed; every control reaches the sidecar.
 
 ## Runtime baseline
 
-- Embedded pi **1.7.0**, exact-pinned (promoted with `npm run promote:pi`,
-  2026-11-28). Claude Agent SDK **0.3.332**, exact-pinned, paired with Claude
-  Code CLI 2.1.332 (live Claude Code runtime test passed 2026-11-25).
-- TypeScript 6.0.3 (typescript-eslint 8.74.0 supports `<6.1.0` only; TypeScript 7 waits for it); Vite 8,
-  Vitest 5, ESLint 10.
+- Embedded pi **1.9.1**, exact-pinned (promoted with `npm run promote:pi`,
+  2026-12-11; `test:runtime` 22/22 passed). Claude Agent SDK **0.3.337**,
+  exact-pinned, paired with Claude Code CLI 2.1.337 (live Claude Code runtime
+  test 9/9 passed 2026-12-11).
+- `npm audit` (2026-12-11): 2 low, both minimatch 11.0.9 pinned by pi 1.9.1;
+  the fix is pi's to ship.
+- TypeScript 6.0.3 (typescript-eslint 8.75.0 supports `<6.1.0` only; TypeScript 7 waits for it); Vite 8,
+  Vitest 5, ESLint 10, puppeteer-core 26.
 - Node 26 or newer (`engines`, enforced by `service:install`).
 - Ports (decision 15): service 14787, dev sidecar 14788, dev Vite 14174
   (`strictPort`). `DEFAULT_SIDECAR_PORT` in `protocol.ts` feeds the sidecar,
