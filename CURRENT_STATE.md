@@ -115,12 +115,13 @@ table method is unregistered. Results are not checked at runtime.
   every 30 s and streams `awaiting` / `failed` / `landed` events. A missing
   CLI is `not_installed`; status answers from memory for 60 s before it
   rechecks. The watcher, the health probe and UI polls share one cached
-  `helmraiser status --json` result. It is reused for 15 s, then for as long as
-  Helmraiser's `status.json` (`status_path`) keeps its mtime, up to 60 s. Any
-  FO action or abort drops the cache. The status reads make about one CLI call
-  a minute while Helmraiser is idle, down from about 8 (unit-tested; a dev
-  sidecar measured 3.4 a minute on 2026-12-11, with the old live sidecar still
-  rewriting `status.json` and one run in progress).
+  `helmraiser status --json` result. It is reused for 30 s, then for as long as
+  Helmraiser's `status.json` (`status_path`) keeps its mtime, up to 60 s. FO's
+  own actions drop the cache. Measured 2026-12-11 on a dev sidecar against an
+  idle, isolated Helmraiser data dir, with `helmraiser.status` polled every
+  5 s: 6 CLI calls in 5¾ min, down from about 8 a minute. Another caller of
+  `helmraiser status` rewrites `status.json`, so the 30 s reuse window is the
+  cap then: at most 2 a minute.
 - **External CLIs** — `lb`, `helmraiser --json`, the global `pi` and the
   `claude` CLI reads spawn only through `server/src/util/run-command.ts`:
   bounded output tails, and a timeout, abort or `onStdout` refusal sends
