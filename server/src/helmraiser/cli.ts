@@ -278,17 +278,16 @@ export const MISSING_RECHECK_MS = 60_000;
  * the browser (5 s), health probe (15 s) and watcher (30 s) all read it. A
  * result younger than this is served from memory whatever has changed, which
  * caps the reads at two a minute even while `status.json` keeps changing
- * (every `helmraiser status`, from any caller, rewrites it).
+ * (a run in progress changes its minutes and cost).
  */
 export const STATUS_REUSE_MS = 30_000;
 
 /**
  * After `STATUS_REUSE_MS` a result is still served while Helmraiser's
  * `status.json` (its `status_path`) keeps the mtime it had right after the read:
- * the worker rewrites that file whenever its runs, children or errors change.
- * Changes it does not publish (most outside CLI commands) show within this age,
- * when the CLI is read again regardless, so an idle Helmraiser costs about one
- * CLI call a minute.
+ * Helmraiser rewrites that file only when its content changes, from the worker
+ * or a mutating CLI command. Past this age the CLI is read again regardless, so
+ * an idle Helmraiser costs about one CLI call a minute.
  */
 export const STATUS_MAX_AGE_MS = 60_000;
 

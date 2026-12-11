@@ -119,9 +119,10 @@ table method is unregistered. Results are not checked at runtime.
   Helmraiser's `status.json` (`status_path`) keeps its mtime, up to 60 s. FO's
   own actions drop the cache. Measured 2026-12-11 on a dev sidecar against an
   idle, isolated Helmraiser data dir, with `helmraiser.status` polled every
-  5 s: 6 CLI calls in 5¾ min, down from about 8 a minute. Another caller of
-  `helmraiser status` rewrites `status.json`, so the 30 s reuse window is the
-  cap then: at most 2 a minute.
+  5 s: 6 CLI calls in 5¾ min, down from about 8 a minute. Since Helmraiser
+  83b6854 `status.json` is rewritten only when its content changes; while a run
+  is in progress it keeps changing, and the 30 s reuse window caps FO at 2 a
+  minute (live, one run implementing, 2026-12-11: one call every ~35 s).
 - **External CLIs** — `lb`, `helmraiser --json`, the global `pi` and the
   `claude` CLI reads spawn only through `server/src/util/run-command.ts`:
   bounded output tails, and a timeout, abort or `onStdout` refusal sends
