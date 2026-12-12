@@ -14,8 +14,14 @@ import { claudeChildEnv } from './env.ts';
 import { resolveClaudeBin, runClaudeJson, type ClaudeJsonRunner } from './cli.ts';
 
 const AUTH_TIMEOUT_MS = 10_000;
-/** `claude auth status` is a process spawn; polls from several tabs share one read. */
-const AUTH_TTL_MS = 10_000;
+/**
+ * `claude auth status` is a process spawn and the chip polls every 30 s, so a
+ * signed-in answer is kept 5 minutes; a chat that finds the sign-in gone drops
+ * it (`forgetAuth`). Any other answer is re-read after 10 s, so a `/login`
+ * shows promptly.
+ */
+const AUTH_TTL_MS = 5 * 60_000;
+const AUTH_RETRY_MS = 10_000;
 const LIVE_TIMEOUT_MS = 10_000;
 const LIVE_TTL_MS = 10_000;
 const USAGE_TIMEOUT_MS = 30_000;
@@ -104,6 +110,15 @@ class Cached<T> {
     private readonly forceFloorMs = Infinity,
   ) {}
 
+  private generation = 0;
+
+  /** Forgets the cached answer; a read already in flight is neither reused nor kept. */
+  clear(): void {
+    this.entry = null;
+    this.inflight = null;
+    this.generation += 1;
+  }
+
   read(force = false): Promise<T> {
     if (this.inflight) return this.inflight;
     if (this.entry) {
@@ -112,15 +127,17 @@ class Cached<T> {
         return Promise.resolve(this.entry.value);
       }
     }
-    this.inflight = this.load()
+    const generation = this.generation;
+    const inflight = this.load()
       .then((value) => {
-        this.entry = { at: this.now(), value };
+        if (generation === this.generation) this.entry = { at: this.now(), value };
         return value;
       })
       .finally(() => {
-        this.inflight = null;
+        if (this.inflight === inflight) this.inflight = null;
       });
-    return this.inflight;
+    this.inflight = inflight;
+    return inflight;
   }
 }
 
@@ -146,7 +163,11 @@ export class ClaudeCodeStatus {
     this.resolveBin = deps.resolveBin ?? resolveClaudeBin;
     this.runJson = deps.runJson ?? runClaudeJson;
     this.now = deps.now ?? Date.now;
-    this.authRead = new Cached(() => this.readAuth(), () => AUTH_TTL_MS, this.now);
+    this.authRead = new Cached(
+      () => this.readAuth(),
+      (auth) => (auth.cli === 'ok' && auth.auth.loggedIn ? AUTH_TTL_MS : AUTH_RETRY_MS),
+      this.now,
+    );
     this.liveRead = new Cached(() => this.readLive(), () => LIVE_TTL_MS, this.now);
     this.usageRead = new Cached(
       () => this.readUsage(),
@@ -178,6 +199,11 @@ export class ClaudeCodeStatus {
       live: live.live,
       ...(live.error !== undefined ? { error: live.error } : {}),
     };
+  }
+
+  /** Drops the cached sign-in, for a chat that found Claude Code logged out. */
+  forgetAuth(): void {
+    this.authRead.clear();
   }
 
   /** The subscription's quota meters, cached for 5 minutes. A failure is `{ error }`, never a throw. */

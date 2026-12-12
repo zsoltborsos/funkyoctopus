@@ -137,11 +137,11 @@ function claudeSdkChip(info: UpkeepResult['claudeSdk']): { label: string; toolti
   };
 }
 
-/** How long `pi update --all` may wait on crew work before the strip mentions it. */
+/** How long the global pi update may wait on crew work before the strip mentions it. */
 const LONG_DEFERRAL_MS = 24 * 3_600_000;
 
 /**
- * A quiet note when the automatic `pi update --all` has been deferred, run
+ * A quiet note when the automatic global pi update has been deferred, run
  * after run, for over a day (it waits only while crew work is running under an
  * updatable extension). Nothing to fix, so not an attention chip.
  */
@@ -153,7 +153,7 @@ function deferralNote(upkeep: UpkeepResult, now: number): { label: string; toolt
   const hours = Math.floor((now - upkeep.deferredSince) / 3_600_000);
   return {
     label: 'pi update waiting',
-    tooltip: `pi update --all has waited ${hours} h — ${upkeep.lastResult ?? 'deferred'}; it runs at the first check with no crew work going`,
+    tooltip: `pi update has waited ${hours} h — ${upkeep.lastResult ?? 'deferred'}; it runs at the first check with no crew work going`,
   };
 }
 

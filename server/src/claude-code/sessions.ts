@@ -30,6 +30,8 @@ export interface ClaudeSessionStore {
    * `limit` lists them all. `includeWorktrees: false` keeps a folder's list to the folder's own sessions.
    */
   list(options: { dir?: string; limit?: number; includeWorktrees?: boolean }): Promise<StoredSession[]>;
+  /** A turn found Claude Code logged out: drop any cached sign-in so the status chip says so at once. */
+  signedOut?(): void;
   /** One session's description, wherever it is stored; undefined when there is none. */
   info(sessionId: string): Promise<StoredSession | undefined>;
   /** The stored messages of a session that belongs to the folder `dir`; empty when it has none yet. */
@@ -47,8 +49,10 @@ export function claudeSessionStore(deps: {
   getSessionInfo: (sessionId: string) => Promise<StoredSession | undefined>;
   getSessionMessages: (sessionId: string, options: { dir: string }) => Promise<readonly unknown[]>;
   live: (fresh: boolean) => Promise<LiveRead>;
+  signedOut?: () => void;
 }): ClaudeSessionStore {
   return {
+    ...(deps.signedOut !== undefined ? { signedOut: deps.signedOut } : {}),
     list: (options) => deps.listSessions(options),
     info: (sessionId) => deps.getSessionInfo(sessionId),
     messages: (sessionId, dir) => deps.getSessionMessages(sessionId, { dir }),

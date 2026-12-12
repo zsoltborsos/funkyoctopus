@@ -414,13 +414,16 @@ describe('ClaudeCodeChat: whatever sign-in the CLI uses', () => {
 
 describe('ClaudeCodeChat: failures', () => {
   it('says to sign in when logged out, and starts a fresh process for the retry', async () => {
-    const { chat, fake } = harness(['auth-failed', 'plain']);
+    const sessions = new FakeSessions();
+    const { chat, fake } = harness(['auth-failed', 'plain'], { sessions });
 
     await expect(send(chat, 'hi')).rejects.toMatchObject({
       message: 'Claude Code is not logged in — run `claude`, then /login, in a terminal',
       code: 'claude_not_logged_in',
     });
     expect(fake.queries[0]?.calls).toContain('close');
+    // The status chip's cached sign-in is dropped, so it says so at once.
+    expect(sessions.signedOutCount).toBe(1);
 
     // A process started logged out would never see the new login.
     expect(textOf(await send(chat, 'hi again'))).toBe('17 × 23 = **391**.');
@@ -742,7 +745,8 @@ describe('ClaudeCodeChat: checking the login before the first prompt', () => {
   });
 
   it('refuses when nothing is signed in, and never sends the prompt', async () => {
-    const { chat, fake } = harness(['plain', 'plain'], {}, [], { tokenSource: 'none', apiProvider: 'firstParty' });
+    const sessions = new FakeSessions();
+    const { chat, fake } = harness(['plain', 'plain'], { sessions }, [], { tokenSource: 'none', apiProvider: 'firstParty' });
 
     await expect(send(chat, 'a private question')).rejects.toMatchObject({
       code: 'claude_not_logged_in',
@@ -754,6 +758,7 @@ describe('ClaudeCodeChat: checking the login before the first prompt', () => {
     // Nothing is cached: the next send asks again, on a fresh process.
     await expect(send(chat, 'again')).rejects.toMatchObject({ code: 'claude_not_logged_in' });
     expect(fake.queries).toHaveLength(2);
+    expect(sessions.signedOutCount).toBe(2);
   });
 
   it('refuses when the login cannot be read at all', async () => {

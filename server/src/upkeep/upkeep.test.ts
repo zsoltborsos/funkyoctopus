@@ -10,6 +10,7 @@ import {
   Upkeep,
   driftOf,
   runPiCommand,
+  updateGlobalPi,
   type UpkeepOptions,
 } from './upkeep.ts';
 import {
@@ -787,6 +788,21 @@ describe('embedded detection', () => {
     if (parsed.ok) expect(parsed.state.status).toBe('current');
     await rm(base, { recursive: true, force: true });
     upkeep.dispose();
+  });
+});
+
+describe('updateGlobalPi', () => {
+  it('updates packages, then model catalogs, never pi itself', async () => {
+    const run = vi.fn((args: string[]) => Promise.resolve(`${args.join(' ')}\n`));
+    const signal = new AbortController().signal;
+    await expect(updateGlobalPi(signal, run)).resolves.toBe('update --extensions\nupdate --models\n');
+    expect(run.mock.calls).toEqual([[['update', '--extensions'], signal], [['update', '--models'], signal]]);
+  });
+
+  it('stops at a failed package update', async () => {
+    const run = vi.fn().mockRejectedValueOnce(new Error('pi update --extensions exited with code 1: no network'));
+    await expect(updateGlobalPi(new AbortController().signal, run)).rejects.toThrow('no network');
+    expect(run).toHaveBeenCalledTimes(1);
   });
 });
 

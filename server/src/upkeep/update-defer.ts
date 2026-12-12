@@ -1,5 +1,5 @@
 /**
- * When the automatic `pi update --all` waits (T2.1, owner direction
+ * When the automatic global pi update waits (T2.1, owner direction
  * 2026-10-18): only when it could swap an extension under crew work in
  * progress. A newer pi-crew installed under a live crew slot replaces its
  * process runtime at the next session build, which aborts every subagent; any
@@ -56,7 +56,7 @@ function providesExtensions(fs: PackageFs, dir: string): boolean {
 }
 
 /**
- * The packages in the owner's pi settings that `pi update --all` would update
+ * The packages in the owner's pi settings that `pi update --extensions` would update
  * and that provide extensions: npm names, or git sources. Read into memory with
  * plain file reads (pi's own settings storage takes a lock in the agent dir).
  * Empty when the settings cannot be read.
@@ -89,7 +89,7 @@ export function updatableExtensionPackages(agentDir: string, fs: PackageFs = rea
 }
 
 /**
- * Why `pi update --all` should wait now, or null. `running` counts the pi-crew
+ * Why the global pi update should wait now, or null. `running` counts the pi-crew
  * subagents running in a session; `packages` is read only when crew is working.
  */
 export function piUpdateDeferral(

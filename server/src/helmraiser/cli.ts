@@ -350,6 +350,13 @@ export class HelmraiserCli {
   /** The missing CLI is logged once per process, not once per re-check. */
   private missingLogged = false;
 
+  /**
+   * Draft lists by command, each with the cached status it was read under. Every
+   * draft change moves the counts in `status.json`, so a list is reused while
+   * that status is: the browser asks for both lists on every 5 s status poll.
+   */
+  private readonly draftReads = new Map<string, { basis: CachedStatus; value: Promise<unknown> }>();
+
   /** The report reads in flight, by window. */
   private readonly reportReads = new Map<HelmraiserReportWindow, Promise<HelmraiserReport>>();
 
@@ -470,7 +477,7 @@ export class HelmraiserCli {
 
   /** List scout-created drafts without treating the read as a guarded action. */
   allDrafts(): Promise<HelmraiserScoutedDraft[]> {
-    return this.runner(['drafts', '--all', '--json']);
+    return this.draftRead(['drafts', '--all', '--json']);
   }
 
   scoutSettings(): Promise<HelmraiserScoutSettings> {
@@ -488,7 +495,27 @@ export class HelmraiserCli {
   }
 
   drafts(): Promise<HelmraiserScoutedDraft[]> {
-    return this.runner<HelmraiserScoutedDraft[]>(['drafts', '--json']);
+    return this.draftRead(['drafts', '--json']);
+  }
+
+  /** A draft list reused while the cached status it was read under stands; see `draftReads`. */
+  private async draftRead(args: string[]): Promise<HelmraiserScoutedDraft[]> {
+    try {
+      await this.status();
+    } catch {
+      return this.runner<HelmraiserScoutedDraft[]>(args);
+    }
+    const basis = this.cachedStatus;
+    if (basis === null) return this.runner<HelmraiserScoutedDraft[]>(args);
+    const key = args.join(' ');
+    const hit = this.draftReads.get(key);
+    if (hit?.basis === basis) return hit.value as Promise<HelmraiserScoutedDraft[]>;
+    const value = this.runner<HelmraiserScoutedDraft[]>(args);
+    this.draftReads.set(key, { basis, value });
+    value.catch(() => {
+      if (this.draftReads.get(key)?.value === value) this.draftReads.delete(key);
+    });
+    return value;
   }
 
   /**

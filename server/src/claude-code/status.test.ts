@@ -113,6 +113,44 @@ describe('ClaudeCodeStatus auth', () => {
     expect(query).not.toHaveBeenCalled();
   });
 
+  it('keeps a signed-in answer for 5 minutes, a logged-out one for 10 seconds, and forgets on request', async () => {
+    const authCalls = (runJson: ReturnType<typeof harness>['runJson']) => runJson.mock.calls.filter(([args]) => args[0] === 'auth');
+    const signedIn = harness();
+    await signedIn.status.status();
+    signedIn.advance(5 * 60_000 - 1);
+    await signedIn.status.status();
+    expect(authCalls(signedIn.runJson)).toHaveLength(1);
+    signedIn.status.forgetAuth();
+    await signedIn.status.status();
+    expect(authCalls(signedIn.runJson)).toHaveLength(2);
+    signedIn.advance(5 * 60_000);
+    await signedIn.status.status();
+    expect(authCalls(signedIn.runJson)).toHaveLength(3);
+
+    const loggedOut = harness({ auth: { exitCode: 1, json: { loggedIn: false } } });
+    await loggedOut.status.status();
+    loggedOut.advance(9_999);
+    await loggedOut.status.status();
+    expect(authCalls(loggedOut.runJson)).toHaveLength(1);
+    loggedOut.advance(1);
+    await loggedOut.status.status();
+    expect(authCalls(loggedOut.runJson)).toHaveLength(2);
+  });
+
+  it('does not keep a sign-in read that was in flight when it was forgotten', async () => {
+    let finish: (value: { exitCode: number; json: unknown }) => void = () => undefined;
+    const { status, runJson } = harness();
+    runJson.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const first = status.status();
+    status.forgetAuth();
+    const second = status.status();
+    await vi.waitFor(() => expect(runJson.mock.calls.filter(([args]) => args[0] === 'auth')).toHaveLength(2));
+    finish({ exitCode: 0, json: fixture('auth-status') });
+    await Promise.all([first, second]);
+    await status.status();
+    expect(runJson.mock.calls.filter(([args]) => args[0] === 'auth')).toHaveLength(2);
+  });
+
   it('reports a missing binary without spawning anything', async () => {
     const { status, runJson, query } = harness({}, { resolveBin: () => Promise.resolve(null) });
     const result = await status.status();

@@ -32,7 +32,7 @@ import { HelmraiserDesktopNotifier } from './helmraiser/desktop-notifier.ts';
 import { registerHelmraiserEventsSeam } from './seams/helmraiser-events.ts';
 import { startHealthProbes, trackBackend } from './health.ts';
 import { HelmraiserFactory, vaultBeforeSpawn } from './helmraiser/factory.ts';
-import { Upkeep, readEmbeddedSdkVersion, readGlobalPiVersion, runPiCommand } from './upkeep/upkeep.ts';
+import { Upkeep, readEmbeddedSdkVersion, readGlobalPiVersion, updateGlobalPi } from './upkeep/upkeep.ts';
 import { productionReadStableLatest } from './upkeep/detect.ts';
 import { detectClaudeSdkDrift, productionClaudeSdkDriftDeps } from './upkeep/claude-sdk-drift.ts';
 import { piUpdateDeferral, updatableExtensionPackages } from './upkeep/update-defer.ts';
@@ -146,6 +146,7 @@ const claudeSessions = claudeSessionStore({
   getSessionMessages,
   // Opening or starting a session reads fresh; a send into a running process takes the cached listing.
   live: (fresh) => claudeStatus.live(fresh),
+  signedOut: () => claudeStatus.forgetAuth(),
 });
 // One just-closed map for every Claude slot: slot B opening what slot A closed a moment ago must not fork it.
 const claudeClosed: ClosedSessions = new Map();
@@ -221,14 +222,14 @@ const modelLister = unionModels(withDefaultModel(catalog, resolveMainPiModel), {
 });
 
 const registry = new MethodRegistry();
-// upkeep: automatic `pi update --all` after every startup and every 24h while
+// upkeep: automatic global pi package and model-catalog updates after every startup and every 24h while
 // the sidecar stays alive. Every outcome is a cached status, never an
 // exception, and the updater never touches the repository — no npm, no
 // embedded SDK bump, no sidecar restart.
 const upkeep = new Upkeep({
   disabled: config.upkeepDisabled,
   intervalMs: config.upkeepIntervalMs,
-  runUpdate: (signal) => runPiCommand(['update', '--all'], signal),
+  runUpdate: updateGlobalPi,
   readGlobalVersion: readGlobalPiVersion,
   readEmbeddedVersion: readEmbeddedSdkVersion,
   readInstalledVersion: readEmbeddedSdkVersion,

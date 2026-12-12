@@ -18,6 +18,12 @@ export class FakeSessions implements ClaudeSessionStore {
   /** Set to make `list`, `info` or `messages` fail. */
   failure: Error | undefined;
   readonly calls: string[] = [];
+  /** How often a turn reported Claude Code logged out. */
+  signedOutCount = 0;
+
+  signedOut(): void {
+    this.signedOutCount += 1;
+  }
 
   list(options: { dir?: string; limit?: number; includeWorktrees?: boolean }): Promise<StoredSession[]> {
     this.calls.push(`list:${JSON.stringify(options)}`);

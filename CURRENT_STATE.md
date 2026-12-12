@@ -97,7 +97,9 @@ table method is unregistered. Results are not checked at runtime.
   `ClaudeCodeStatus` reads `claude auth status --json` (forwarding only
   `loggedIn`, `authMethod`, `apiProvider`, `subscriptionType`),
   `claude agents --json`, and the SDK's usage and `listSessions`, each cached
-  and single-flight; quota is read only for a subscription sign-in. Every
+  and single-flight; quota is read only for a subscription sign-in. A
+  signed-in auth answer is kept 5 min (any other 10 s), and a chat that finds
+  Claude Code logged out drops it. Every
   child gets `claudeChildEnv`, which strips only parent-session markers and
   passes the user's own sign-in settings through (decision 12, limit 4); the
   binary is `CLAUDE_BIN` via `pathToClaudeCodeExecutable`
@@ -117,7 +119,10 @@ table method is unregistered. Results are not checked at runtime.
   rechecks. The watcher, the health probe and UI polls share one cached
   `helmraiser status --json` result. It is reused for 30 s, then for as long as
   Helmraiser's `status.json` (`status_path`) keeps its mtime, up to 60 s. FO's
-  own actions drop the cache. Measured 2026-12-11 on a dev sidecar against an
+  own actions drop the cache. `drafts` and `drafts --all` reuse their last
+  list while that cached status stands (the Jobs panel asks for both on every
+  5 s status poll: 24 Python starts a minute before, measured 2026-12-12).
+  Measured 2026-12-11 on a dev sidecar against an
   idle, isolated Helmraiser data dir, with `helmraiser.status` polled every
   5 s: 6 CLI calls in 5¾ min, down from about 8 a minute. Since Helmraiser
   83b6854 `status.json` is rewritten only when its content changes; while a run
@@ -135,8 +140,9 @@ table method is unregistered. Results are not checked at runtime.
   inline APPROVE/DENY cards). For Claude Code the Vault runs as an SDK
   `PreToolUse` hook. The Vault is a tripwire, not a sandbox.
 - **Upkeep** — two parts:
-  - in the sidecar (`server/src/upkeep/`): global `pi update --all` after
-    start and every 24 h, embedded-pi drift detection against npm's stable
+  - in the sidecar (`server/src/upkeep/`): global `pi update --extensions`
+    then `pi update --models` after start and every 24 h (not `--all`: the
+    pacman-owned global pi refuses to self-update, which failed every run), embedded-pi drift detection against npm's stable
     `latest`, Claude SDK ↔ CLI drift detection (`claude-sdk-drift.ts`), and
     the status-bar chips;
   - outside it: `npm run promote:pi` and `npm run promote:claude-sdk`
@@ -358,7 +364,7 @@ decisions.
    (extends `tsconfig.server.json`) and Vitest project, outside `verify` and
    outside the sidecar boot path. Nothing in `server/src` or `src` imports
    from `tools/` (a sidecar test enforces this). Detection, the status chip,
-   global `pi update --all` and the version and state readers stay in the
+   the global pi package/model update and the version and state readers stay in the
    sidecar. Promotion is a re-runnable script (`scripts/promote-pi.ts`):
    refuse outside git, on a dirty tree, on a live sidecar or on pin ≠
    installed → `npm install --save-exact` → `verify` → `test:runtime` →

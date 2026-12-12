@@ -630,6 +630,7 @@ export class ClaudeCodeChat {
       throw sessionEnded();
     }
     if (refusal) {
+      if (refusal.code === CLAUDE_NOT_LOGGED_IN) this.deps.sessions.signedOut?.();
       input.close();
       query.close();
       throw refusal;
@@ -768,6 +769,7 @@ export class ClaudeCodeChat {
       session.modified = Date.now();
       const error = step.end?.error;
       if (error instanceof WireCallError && error.code === CLAUDE_NOT_LOGGED_IN) {
+        this.deps.sessions.signedOut?.();
         // A process started logged out would never see a later `/login`.
         this.closeSession(session, error);
         return true;

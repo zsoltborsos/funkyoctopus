@@ -709,6 +709,49 @@ describe('HelmraiserCli.status', () => {
       expect(runner).toHaveBeenCalledTimes(5);
     });
 
+    it('reuses each draft list while the cached status stands, and reads both again once it is replaced', async () => {
+      const { clock, runner, cli, file } = setup();
+      runner.mockImplementation((args: string[]) => Promise.resolve(args[0] === 'status' ? { ...fixture } : [{ args }]));
+      const commands = () => runner.mock.calls.map(([args]) => (args as string[]).join(' '));
+
+      for (let poll = 0; poll < 3; poll += 1) {
+        await cli.drafts();
+        await cli.allDrafts();
+        clock.now += 5_000;
+      }
+      expect(commands()).toEqual(['status --json', 'drafts --json', 'drafts --all --json']);
+
+      clock.now += STATUS_REUSE_MS;
+      file.mtime = 2;
+      await expect(cli.drafts()).resolves.toEqual([{ args: ['drafts', '--json'] }]);
+      expect(commands().slice(3)).toEqual(['status --json', 'drafts --json']);
+    });
+
+    it('reads drafts again after an action, and keeps no failed draft list', async () => {
+      const { runner, cli } = setup();
+      runner.mockImplementation((args: string[]) => Promise.resolve(args[0] === 'status' ? fixture : []));
+      await cli.drafts();
+      await cli.dropDraft('repo:x', 'not useful');
+      await cli.drafts();
+      expect(runner.mock.calls.filter(([args]) => (args as string[]).join(' ') === 'drafts --json')).toHaveLength(2);
+
+      cli.invalidateStatus();
+      runner.mockImplementationOnce(() => Promise.resolve(fixture));
+      runner.mockImplementationOnce(() => Promise.reject(new WireCallError('boom', 'helmraiser_cli_error')));
+      await expect(cli.drafts()).rejects.toMatchObject({ code: 'helmraiser_cli_error' });
+      await expect(cli.drafts()).resolves.toEqual([]);
+    });
+
+    it('reads drafts straight from the CLI while status fails', async () => {
+      const { runner, cli } = setup();
+      runner.mockImplementation((args: string[]) => (args[0] === 'status'
+        ? Promise.reject(new WireCallError('boom', 'helmraiser_cli_error'))
+        : Promise.resolve([])));
+      await cli.drafts();
+      await cli.drafts();
+      expect(runner.mock.calls.filter(([args]) => (args as string[])[0] === 'drafts')).toHaveLength(2);
+    });
+
     it('does not hand a read started before an invalidation to a later caller, nor cache it', async () => {
       let finish: (status: HelmraiserStatus) => void = () => undefined;
       const { runner, cli } = setup();
@@ -967,7 +1010,6 @@ describe('HelmraiserCli actions', () => {
     ['pause', (cli: HelmraiserCli) => cli.pause(), ['queue', 'pause', '--json', '--reason', 'paused from FunkyOctopus'], undefined],
     ['resume', (cli: HelmraiserCli) => cli.resume(), ['queue', 'resume', '--json'], undefined],
     ['draft', (cli: HelmraiserCli) => cli.draft('/repo', 'T', 'goal'), ['add', '--project', '/repo', '--title', 'T', 'goal', '--json'], undefined],
-    ['drafts listing', (cli: HelmraiserCli) => cli.drafts(), ['drafts', '--json'], undefined],
     ['request scouts', (cli: HelmraiserCli) => cli.requestScouts(['/repo one', '/repo-two']), ['drafts', 'request', '/repo one', '/repo-two', '--json'], undefined],
     ['cancel scouts', (cli: HelmraiserCli) => cli.cancelScouts(['/repo one', '/repo-two']), ['drafts', 'request', '--cancel', '/repo one', '/repo-two', '--json'], undefined],
     ['propose', (cli: HelmraiserCli) => cli.propose('/repo/.helmraiser/tasks/x.md'), ['intake', '/repo/.helmraiser/tasks/x.md', '--propose', '--json'], { timeoutMs: 300_000 }],
@@ -991,8 +1033,7 @@ describe('HelmraiserCli actions', () => {
     const runner = recordingRunner();
     const cli = new HelmraiserCli(runner as never);
     await expect(call(cli)).resolves.toEqual({ call: 0 });
-    if (_name === 'drafts listing') expect(runner).toHaveBeenCalledWith(args);
-    else expect(runner).toHaveBeenCalledWith(args, options);
+    expect(runner).toHaveBeenCalledWith(args, options);
     expect(runner).toHaveBeenCalledTimes(1);
   });
 
@@ -1035,9 +1076,9 @@ describe('HelmraiserCli actions', () => {
 
   it('never calls beforeSpawn for status or drafts listing', async () => {
     setBackend('helmraiser', 'unknown');
-    const runner = vi.fn().mockResolvedValueOnce(fixture).mockResolvedValueOnce([]);
+    const runner = vi.fn().mockResolvedValueOnce(fixture).mockResolvedValue([]);
     const beforeSpawn = vi.fn();
-    const cli = new HelmraiserCli(runner, beforeSpawn);
+    const cli = new HelmraiserCli(runner, beforeSpawn, { statusMtime: () => Promise.resolve(null) });
 
     await cli.status();
     await cli.drafts();

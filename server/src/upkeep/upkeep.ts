@@ -1,5 +1,8 @@
 /**
- * Automatic `pi update --all` upkeep.
+ * Automatic global pi upkeep: `pi update --extensions`, then `pi update --models`
+ * (`updateGlobalPi`). Not `--all`, which also self-updates pi: an install a
+ * package manager owns (pacman's `pi-coding-agent`) refuses that and fails the
+ * whole run, so pi itself is left to whatever installed it.
  *
  * The updater is a background concern: it runs once after the sidecar listens
  * and then on a single unref'd interval, reports every outcome as a cached
@@ -32,7 +35,7 @@ import { evaluateLatest, type LatestDecision } from './stable-latest.ts';
 import { exactStableString } from './versions.ts';
 
 export const DEFAULT_UPKEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
-/** `pi update --all` gets five minutes; longer means the run is abandoned. */
+/** The global pi update gets five minutes; longer means the run is abandoned. */
 export const UPKEEP_TIMEOUT_MS = 5 * 60 * 1000;
 const VERSION_READ_TIMEOUT_MS = 10_000;
 /** Bounded output: keep only the tail of whatever the updater printed. */
@@ -66,6 +69,16 @@ export function resolveGlobalPi(): string {
 function isProjectLocalBin(dir: string): boolean {
   const tail = dir.split(/[\\/]/).filter(Boolean).slice(-2);
   return tail[0] === 'node_modules' && tail[1] === '.bin';
+}
+
+/** The upkeep run: pi's packages, then its model catalogs. */
+export async function updateGlobalPi(
+  signal: AbortSignal,
+  run: (args: string[], signal: AbortSignal) => Promise<string> = runPiCommand,
+): Promise<string> {
+  const packages = await run(['update', '--extensions'], signal);
+  const models = await run(['update', '--models'], signal);
+  return packages + models;
 }
 
 /**
@@ -196,7 +209,7 @@ export interface UpkeepOptions {
   minIntervalMs?: number;
   /** How long an update may run before it is abandoned as timed out. */
   timeoutMs?: number;
-  /** Runs `pi update --all` (production) or a fake (tests). */
+  /** Runs `updateGlobalPi` (production) or a fake (tests). */
   runUpdate: (signal: AbortSignal) => Promise<string>;
   readGlobalVersion: () => Promise<string | null>;
   readEmbeddedVersion: () => Promise<string | null>;
@@ -216,7 +229,7 @@ export interface UpkeepOptions {
   /** Durable embedded state under the repository state dir. */
   embeddedState?: EmbeddedStateConfig;
   /**
-   * Why `pi update --all` must wait, or null when it may run (see
+   * Why the global pi update must wait, or null when it may run (see
    * `update-defer.ts`). A deferred run is recorded as such, with the time the
    * deferral began, and retried at the next scheduled tick.
    */
@@ -228,7 +241,7 @@ export interface UpkeepOptions {
 export class Upkeep {
   private state: UpkeepResult;
   private timer: ReturnType<typeof setInterval> | undefined;
-  /** Global `pi update --all` single-flight. */
+  /** Global pi update single-flight. */
   private running = false;
   /** Embedded stable-latest detection single-flight, independent of `running`. */
   private detecting = false;
@@ -348,7 +361,7 @@ export class Upkeep {
       const abort = new AbortController();
       const timer = setTimeout(() => {
         abort.abort();
-        reject(new UpkeepTimeoutError(`pi update --all timed out after ${this.timeoutMs()}ms`));
+        reject(new UpkeepTimeoutError(`pi update timed out after ${this.timeoutMs()}ms`));
       }, this.timeoutMs());
       this.options.runUpdate(abort.signal).then(
         (output) => {

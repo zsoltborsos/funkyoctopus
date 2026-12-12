@@ -147,7 +147,7 @@ export const config = {
   helmraiserDataDir: resolve(process.env.HELMRAISER_DATA_DIR ?? join(homedir(), '.helmraiser')),
   /** Desktop notifications (notify-send); on only with FUNKYOCTOPUS_DESKTOP_NOTIFY=1. */
   desktopNotifications: process.env.FUNKYOCTOPUS_DESKTOP_NOTIFY === '1',
-  /** Automatic `pi update --all` upkeep; off with FUNKYOCTOPUS_UPKEEP_DISABLED=1. */
+  /** Automatic global pi update upkeep; off with FUNKYOCTOPUS_UPKEEP_DISABLED=1. */
   upkeepDisabled: process.env.FUNKYOCTOPUS_UPKEEP_DISABLED === '1',
   /** How often the scheduled upkeep check runs while the sidecar stays alive. */
   upkeepIntervalMs: Number(process.env.FUNKYOCTOPUS_UPKEEP_INTERVAL_MS ?? 24 * 60 * 60 * 1000),
