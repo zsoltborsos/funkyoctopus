@@ -124,7 +124,8 @@ table method is unregistered. Results are not checked at runtime.
   made no change, up to 5 min (the Jobs panel asks for both on every 5 s
   status poll: 24 Python starts a minute before). Sidecar plus children,
   2026-12-12, browser open, two runs in progress: 15.3% of a core before,
-  7.3% with drafts tied to each status read.
+  7.3% with drafts tied to each status read, 3.9% (three runs) with drafts
+  tied to the draft counts.
   Measured 2026-12-11 on a dev sidecar against an
   idle, isolated Helmraiser data dir, with `helmraiser.status` polled every
   5 s: 6 CLI calls in 5¾ min, down from about 8 a minute. Since Helmraiser
