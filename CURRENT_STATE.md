@@ -120,8 +120,11 @@ table method is unregistered. Results are not checked at runtime.
   `helmraiser status --json` result. It is reused for 30 s, then for as long as
   Helmraiser's `status.json` (`status_path`) keeps its mtime, up to 60 s. FO's
   own actions drop the cache. `drafts` and `drafts --all` reuse their last
-  list while that cached status stands (the Jobs panel asks for both on every
-  5 s status poll: 24 Python starts a minute before, measured 2026-12-12).
+  list while the status's per-project `drafts` counts are unchanged and FO has
+  made no change, up to 5 min (the Jobs panel asks for both on every 5 s
+  status poll: 24 Python starts a minute before). Sidecar plus children,
+  2026-12-12, browser open, two runs in progress: 15.3% of a core before,
+  7.3% with drafts tied to each status read.
   Measured 2026-12-11 on a dev sidecar against an
   idle, isolated Helmraiser data dir, with `helmraiser.status` polled every
   5 s: 6 CLI calls in 5¾ min, down from about 8 a minute. Since Helmraiser

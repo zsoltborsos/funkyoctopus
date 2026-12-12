@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 
-import { runHelmraiserJson, HelmraiserCli, MISSING_RECHECK_MS, STATUS_MAX_AGE_MS, STATUS_REUSE_MS } from './cli.ts';
+import { runHelmraiserJson, HelmraiserCli, DRAFTS_MAX_AGE_MS, MISSING_RECHECK_MS, STATUS_MAX_AGE_MS, STATUS_REUSE_MS } from './cli.ts';
 import { DEFAULT_KILL_GRACE_MS, type SpawnFn } from '../util/run-command.ts';
 import type { HelmraiserStatus } from '../../../src/shared/transport/protocol.ts';
 import { WireCallError } from '../../../src/shared/transport/errors.ts';
@@ -709,47 +709,78 @@ describe('HelmraiserCli.status', () => {
       expect(runner).toHaveBeenCalledTimes(5);
     });
 
-    it('reuses each draft list while the cached status stands, and reads both again once it is replaced', async () => {
+    /** A status with per-project draft counts, as Helmraiser has reported since `drafts` landed in status.json. */
+    const withDrafts = (drafts: Record<string, number>) => ({ ...fixture, drafts });
+    const commandsOf = (runner: ReturnType<typeof setup>['runner']) => runner.mock.calls.map(([args]) => (args as string[]).join(' '));
+
+    it('reuses each draft list across status refreshes while the draft counts stay the same', async () => {
       const { clock, runner, cli, file } = setup();
-      runner.mockImplementation((args: string[]) => Promise.resolve(args[0] === 'status' ? { ...fixture } : [{ args }]));
-      const commands = () => runner.mock.calls.map(([args]) => (args as string[]).join(' '));
+      let counts: Record<string, number> = { '/repo': 1 };
+      runner.mockImplementation((args: string[]) => Promise.resolve(args[0] === 'status' ? withDrafts(counts) : [{ args }]));
 
       for (let poll = 0; poll < 3; poll += 1) {
         await cli.drafts();
         await cli.allDrafts();
         clock.now += 5_000;
       }
-      expect(commands()).toEqual(['status --json', 'drafts --json', 'drafts --all --json']);
+      expect(commandsOf(runner)).toEqual(['status --json', 'drafts --json', 'drafts --all --json']);
 
+      // A run changed stage: status is read again, the drafts are not.
       clock.now += STATUS_REUSE_MS;
       file.mtime = 2;
+      await cli.drafts();
+      expect(commandsOf(runner).slice(3)).toEqual(['status --json']);
+
+      // A draft was added: both lists are read again.
+      counts = { '/repo': 2 };
+      clock.now += STATUS_REUSE_MS;
+      file.mtime = 3;
       await expect(cli.drafts()).resolves.toEqual([{ args: ['drafts', '--json'] }]);
-      expect(commands().slice(3)).toEqual(['status --json', 'drafts --json']);
+      await cli.allDrafts();
+      expect(commandsOf(runner).slice(4)).toEqual(['status --json', 'drafts --json', 'drafts --all --json']);
+    });
+
+    it('reads a draft list again once it is older than the max age, counts unchanged', async () => {
+      const { clock, runner, cli } = setup();
+      runner.mockImplementation((args: string[]) => Promise.resolve(args[0] === 'status' ? withDrafts({ '/repo': 1 }) : []));
+      await cli.drafts();
+      clock.now += DRAFTS_MAX_AGE_MS - 1;
+      await cli.drafts();
+      expect(commandsOf(runner).filter((command) => command === 'drafts --json')).toHaveLength(1);
+      clock.now += 1;
+      await cli.drafts();
+      expect(commandsOf(runner).filter((command) => command === 'drafts --json')).toHaveLength(2);
     });
 
     it('reads drafts again after an action, and keeps no failed draft list', async () => {
       const { runner, cli } = setup();
-      runner.mockImplementation((args: string[]) => Promise.resolve(args[0] === 'status' ? fixture : []));
+      runner.mockImplementation((args: string[]) => Promise.resolve(args[0] === 'status' ? withDrafts({}) : []));
       await cli.drafts();
       await cli.dropDraft('repo:x', 'not useful');
       await cli.drafts();
-      expect(runner.mock.calls.filter(([args]) => (args as string[]).join(' ') === 'drafts --json')).toHaveLength(2);
+      expect(commandsOf(runner).filter((command) => command === 'drafts --json')).toHaveLength(2);
 
       cli.invalidateStatus();
-      runner.mockImplementationOnce(() => Promise.resolve(fixture));
+      runner.mockImplementationOnce(() => Promise.resolve(withDrafts({})));
       runner.mockImplementationOnce(() => Promise.reject(new WireCallError('boom', 'helmraiser_cli_error')));
       await expect(cli.drafts()).rejects.toMatchObject({ code: 'helmraiser_cli_error' });
       await expect(cli.drafts()).resolves.toEqual([]);
     });
 
-    it('reads drafts straight from the CLI while status fails', async () => {
-      const { runner, cli } = setup();
-      runner.mockImplementation((args: string[]) => (args[0] === 'status'
+    it('reads drafts straight from the CLI while status fails, or carries no draft counts', async () => {
+      const failing = setup();
+      failing.runner.mockImplementation((args: string[]) => (args[0] === 'status'
         ? Promise.reject(new WireCallError('boom', 'helmraiser_cli_error'))
         : Promise.resolve([])));
-      await cli.drafts();
-      await cli.drafts();
-      expect(runner.mock.calls.filter(([args]) => (args as string[])[0] === 'drafts')).toHaveLength(2);
+      await failing.cli.drafts();
+      await failing.cli.drafts();
+      expect(commandsOf(failing.runner).filter((command) => command === 'drafts --json')).toHaveLength(2);
+
+      const older = setup();
+      older.runner.mockImplementation((args: string[]) => Promise.resolve(args[0] === 'status' ? fixture : []));
+      await older.cli.drafts();
+      await older.cli.drafts();
+      expect(commandsOf(older.runner)).toEqual(['status --json', 'drafts --json', 'drafts --json']);
     });
 
     it('does not hand a read started before an invalidation to a later caller, nor cache it', async () => {

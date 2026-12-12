@@ -291,6 +291,9 @@ export const STATUS_REUSE_MS = 30_000;
  */
 export const STATUS_MAX_AGE_MS = 60_000;
 
+/** The longest a draft list is reused while the draft counts stay the same. */
+export const DRAFTS_MAX_AGE_MS = 5 * 60_000;
+
 /** `status.json`'s mtime in ms, or null when it cannot be read. */
 export type StatusMtime = (path: string) => Promise<number | null>;
 
@@ -351,13 +354,14 @@ export class HelmraiserCli {
   private missingLogged = false;
 
   /**
-   * Draft lists by command, each with the cached status it was read under, and
-   * reused while that status is: the browser asks for both lists on every 5 s
-   * status poll. Adding, dropping or queueing a draft moves the counts in
-   * `status.json`; an edit that leaves the counts alone (a retitle) shows when
-   * the status is next read, within `STATUS_MAX_AGE_MS`.
+   * Draft lists by command: the browser asks for both on every 5 s status poll.
+   * A list is reused while the status's per-project `drafts` counts are what
+   * they were when it was read (adding, dropping or queueing a draft moves
+   * them; a run changing stage does not), FO has made no change since, and it
+   * is younger than `DRAFTS_MAX_AGE_MS`, which bounds an edit that leaves the
+   * counts alone (a retitle).
    */
-  private readonly draftReads = new Map<string, { basis: CachedStatus; value: Promise<unknown> }>();
+  private readonly draftReads = new Map<string, { counts: string; generation: number; at: number; value: Promise<unknown> }>();
 
   /** The report reads in flight, by window. */
   private readonly reportReads = new Map<HelmraiserReportWindow, Promise<HelmraiserReport>>();
@@ -500,20 +504,28 @@ export class HelmraiserCli {
     return this.draftRead(['drafts', '--json']);
   }
 
-  /** A draft list reused while the cached status it was read under stands; see `draftReads`. */
+  /** A draft list reused while its status's draft counts stand; see `draftReads`. */
   private async draftRead(args: string[]): Promise<HelmraiserScoutedDraft[]> {
+    let status: HelmraiserStatus;
     try {
-      await this.status();
+      status = await this.status();
     } catch {
       return this.runner<HelmraiserScoutedDraft[]>(args);
     }
-    const basis = this.cachedStatus;
-    if (basis === null) return this.runner<HelmraiserScoutedDraft[]>(args);
+    const counts = (status as { drafts?: unknown }).drafts;
+    // An older Helmraiser without the counts: every list is read afresh.
+    if (typeof counts !== 'object' || counts === null) return this.runner<HelmraiserScoutedDraft[]>(args);
     const key = args.join(' ');
+    const current = { counts: JSON.stringify(counts), generation: this.statusGeneration };
     const hit = this.draftReads.get(key);
-    if (hit?.basis === basis) return hit.value as Promise<HelmraiserScoutedDraft[]>;
+    if (
+      hit !== undefined && hit.counts === current.counts && hit.generation === current.generation
+      && this.now() - hit.at < DRAFTS_MAX_AGE_MS
+    ) {
+      return hit.value as Promise<HelmraiserScoutedDraft[]>;
+    }
     const value = this.runner<HelmraiserScoutedDraft[]>(args);
-    this.draftReads.set(key, { basis, value });
+    this.draftReads.set(key, { ...current, at: this.now(), value });
     value.catch(() => {
       if (this.draftReads.get(key)?.value === value) this.draftReads.delete(key);
     });
