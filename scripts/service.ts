@@ -209,7 +209,7 @@ async function install(deps: ServiceDeps, options: Options): Promise<number> {
     return EXIT_FAILED;
   }
   // Each tool's own cheap probe: neither helmraiser nor lb has a --version flag.
-  // Without the pi CLI only the sidecar's global `pi update --all` is skipped.
+  // Without the pi CLI only the sidecar's global pi package/model update is skipped.
   for (const [optional, args] of [['pi', ['--version']], ['helmraiser', ['version']], ['lb', ['--help']]] as const) {
     if (!(await commandOk(deps, optional, args))) deps.err(`service:install: warning: ${optional} is not on PATH; FunkyOctopus will degrade without it`);
   }

@@ -351,9 +351,11 @@ export class HelmraiserCli {
   private missingLogged = false;
 
   /**
-   * Draft lists by command, each with the cached status it was read under. Every
-   * draft change moves the counts in `status.json`, so a list is reused while
-   * that status is: the browser asks for both lists on every 5 s status poll.
+   * Draft lists by command, each with the cached status it was read under, and
+   * reused while that status is: the browser asks for both lists on every 5 s
+   * status poll. Adding, dropping or queueing a draft moves the counts in
+   * `status.json`; an edit that leaves the counts alone (a retitle) shows when
+   * the status is next read, within `STATUS_MAX_AGE_MS`.
    */
   private readonly draftReads = new Map<string, { basis: CachedStatus; value: Promise<unknown> }>();
 

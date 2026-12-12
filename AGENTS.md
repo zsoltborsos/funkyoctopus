@@ -27,7 +27,7 @@ raise it.
   (the Claude Code chat engine, decision 12), `leeboard/` (the `lb` runner and
   read-only reads), `helmraiser/`, `security/` (Vault + approvals), `upkeep/`
   (embedded-SDK drift detection + status chip, embedded-state readers, global
-  `pi update --all`), `search/` (chat search over pi session files), `cli/`
+  `pi update --extensions`/`--models`), `search/` (chat search over pi session files), `cli/`
   (the `fo` command-line client over the sidecar WebSocket), `projects/`,
   `runtime/` (opt-in live tests), `test/`, `util/`.
 - `tools/pi-upkeep/` — the quarantined embedded-pi promotion/recovery/canary

@@ -106,7 +106,7 @@ with Anthropic.
   the Helmraiser view; `notify-send` for desktop notifications.
 - For the always-on service only: a **systemd user session** (`systemctl
   --user`). Without the pi CLI on your `PATH` the service runs, but skips
-  its daily `pi update --all`.
+  its daily pi package and model-catalog update.
 
 ## Install and run
 
@@ -193,7 +193,7 @@ its unit, so those three cannot be changed from `config.env` for the service.
 | `FUNKYOCTOPUS_DESKTOP_NOTIFY` | off | `1` sends desktop notifications through `notify-send`. |
 | `FUNKYOCTOPUS_SERVE_UI` | unset (no UI served) | `1` serves the repository's built `dist/` from the sidecar; or give a dist directory. |
 | `FUNKYOCTOPUS_WS_ORIGINS` | the two Vite dev origins on 14174 | Comma-separated exact browser Origins allowed on the WebSocket; no wildcards. Empty keeps the default. A sidecar serving the UI also allows its own port. |
-| `FUNKYOCTOPUS_UPKEEP_DISABLED` | `0` | `1` turns off the automatic `pi update --all` after start and every 24 hours. |
+| `FUNKYOCTOPUS_UPKEEP_DISABLED` | `0` | `1` turns off the automatic `pi update --extensions` and `pi update --models` after start and every 24 hours. |
 | `FUNKYOCTOPUS_UPKEEP_INTERVAL_MS` | `86400000` | Interval for that automatic update. |
 | `FUNKYOCTOPUS_CONFIG` | `~/.funkyoctopus/config.env` | Path of the settings file itself (real environment only). |
 | `VITE_SIDECAR_URL` | `ws://127.0.0.1:14788/ws` in dev | Browser-to-sidecar WebSocket URL, read by Vite at build or dev time from the environment or a repository-root `.env`, not from `config.env`. |

@@ -76,7 +76,7 @@ export interface HealthResult {
 
 // --- system seam: upkeep ---
 
-/** Lifecycle of the automatic `pi update --all` runner. */
+/** Lifecycle of the automatic global pi update (`--extensions`, then `--models`). */
 export type UpkeepStatus =
   | 'idle'
   | 'updating'
@@ -164,7 +164,7 @@ export interface UpkeepResult {
   embeddedSdkVersion: string | null;
   drift: VersionDrift;
   /**
-   * Epoch ms since `pi update --all` has been deferred, run after run; null (or
+   * Epoch ms since the global pi update has been deferred, run after run; null (or
    * absent) when the last attempt was not deferred. A long one is shown quietly.
    */
   deferredSince?: number | null;

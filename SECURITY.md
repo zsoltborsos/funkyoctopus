@@ -48,7 +48,7 @@ points below are where its security lives.
   approval in the browser. A determined agent can get around path rules (for
   example through a script), so do not rely on the Vault to contain one.
 - **Programs it starts.** `claude` (or `CLAUDE_BIN`), the global `pi` CLI (for
-  a daily `pi update --all`), `lb`, `helmraiser` (or `HELMRAISER_BIN`) and
+  a daily `pi update --extensions` and `--models`), `lb`, `helmraiser` (or `HELMRAISER_BIN`) and
   `notify-send`, all found on your `PATH`.
 - **What it reads.** pi's session files and sign-ins under `~/.pi/agent`,
   Claude Code's transcripts through the SDK, Leeboard only through the `lb`
