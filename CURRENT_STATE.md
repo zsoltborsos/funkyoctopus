@@ -267,11 +267,12 @@ Nothing above is stubbed; every control reaches the sidecar.
 
 ## Runtime baseline
 
-- Embedded pi **1.9.1**, exact-pinned (promoted with `npm run promote:pi`,
-  2026-12-11; `test:runtime` 22/22 passed). Claude Agent SDK **0.3.337**,
-  exact-pinned, paired with Claude Code CLI 2.1.337 (live Claude Code runtime
-  test 9/9 passed 2026-12-11).
-- `npm audit` (2026-12-11): 2 low, both minimatch 11.0.9 pinned by pi 1.9.1;
+- Embedded pi **1.10.0**, exact-pinned (promoted with `npm run promote:pi`,
+  2026-12-12; `test:runtime` 22/22 passed), ahead of the global pi (Omarchy's
+  `pi-coding-agent` 1.9.1) by owner choice. Claude Agent SDK **0.3.346**,
+  exact-pinned, paired with Claude Code CLI 2.1.346 (live Claude Code runtime
+  test 9/9 passed 2026-12-12).
+- `npm audit` (2026-12-12): 2 low, both minimatch 11.0.9 pinned by pi 1.10.0;
   the fix is pi's to ship.
 - TypeScript 6.0.3 (typescript-eslint 8.75.0 supports `<6.1.0` only; TypeScript 7 waits for it); Vite 8,
   Vitest 5, ESLint 10, puppeteer-core 26.
