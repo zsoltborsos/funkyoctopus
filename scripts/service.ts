@@ -287,6 +287,18 @@ async function deploy(deps: ServiceDeps, options: Options): Promise<number> {
     return EXIT_FAILED;
   }
   const rollbackHint = (): void => deps.err(`Roll back with: npm run deploy -- ${before}`);
+  // Until the restart the running service is untouched: put the copy back on its
+  // commit, so a retry sees the lockfile change again and reinstalls.
+  const putBack = async (message: string): Promise<number> => {
+    deps.err(message);
+    if ((await deps.run('git', ['checkout', '--detach', before], options.deployDir)).code === 0) {
+      deps.err(`deploy: the deployed copy is back on ${before.slice(0, 7)}; the running service was not restarted`);
+    } else {
+      deps.err(`deploy: could not put the deployed copy back on ${before.slice(0, 7)}`);
+      rollbackHint();
+    }
+    return EXIT_FAILED;
+  };
   const checkout = await deps.run('git', ['checkout', '--detach', options.ref ?? 'main'], options.deployDir);
   if (checkout.code !== 0) {
     deps.err(checkout.stderr.trim() || 'deploy: checkout failed');
@@ -297,14 +309,10 @@ async function deploy(deps: ServiceDeps, options: Options): Promise<number> {
   const after = afterResult.stdout.trim();
   const lockDiff = await deps.run('git', ['diff', '--quiet', before, after, '--', 'package-lock.json'], options.deployDir);
   if (lockDiff.code !== 0 && (await deps.run('npm', ['ci'], options.deployDir)).code !== 0) {
-    deps.err('deploy: npm ci failed');
-    rollbackHint();
-    return EXIT_FAILED;
+    return putBack('deploy: npm ci failed');
   }
   if ((await deps.run('npm', ['run', 'build'], options.deployDir)).code !== 0) {
-    deps.err('deploy: build failed');
-    rollbackHint();
-    return EXIT_FAILED;
+    return putBack('deploy: build failed');
   }
   const changed = await writeUnit(
     deps,
@@ -317,15 +325,11 @@ async function deploy(deps: ServiceDeps, options: Options): Promise<number> {
     ),
   );
   if (changed && (await deps.run('systemctl', ['--user', 'daemon-reload'], deps.cwd)).code !== 0) {
-    deps.err('deploy: systemd daemon-reload failed');
-    rollbackHint();
-    return EXIT_FAILED;
+    return putBack('deploy: systemd daemon-reload failed');
   }
   const active = (await deps.run('systemctl', ['--user', 'is-active', '--quiet', SERVICE], deps.cwd)).code === 0;
   if (!active && (await deps.portInUse())) {
-    deps.err(`deploy: ${PORT_TAKEN}`);
-    rollbackHint();
-    return EXIT_FAILED;
+    return putBack(`deploy: ${PORT_TAKEN}`);
   }
   if ((await deps.run('systemctl', ['--user', 'restart', SERVICE], deps.cwd)).code !== 0 ||
       !(await deps.waitForHealth())) {

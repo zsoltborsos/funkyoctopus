@@ -302,7 +302,8 @@ describe('deploy', () => {
     h.deps.portInUse = () => Promise.resolve(true);
     expect(await serviceMain(h.deps)).toBe(1);
     expect(h.errors.join('\n')).toContain('port 14787 is already answering');
-    expect(h.errors.join('\n')).toContain('npm run deploy -- 1111111');
+    expect(h.errors.join('\n')).toContain('the deployed copy is back on 1111111');
+    expect(h.calls).toContain(`${deployDir}> git checkout --detach 1111111111111111111111111111111111111111`);
     expect(h.calls.some((call) => call.includes('restart'))).toBe(false);
   });
 
@@ -353,13 +354,33 @@ describe('deploy', () => {
     expect(drop.errors).toEqual([]);
   });
 
-  it('prints the requested ref result and a rollback hint after build or health failure', async () => {
+  it('puts the deployed copy back on its commit when the install fails, so a retry installs again', async () => {
+    const h = deployHarness();
+    answer(h, 'git diff --quiet 1111111111111111111111111111111111111111 2222222222222222222222222222222222222222 -- package-lock.json', fail());
+    answer(h, 'npm ci', fail());
+    expect(await serviceMain(h.deps)).toBe(1);
+    expect(h.errors.join('\n')).toContain('deploy: npm ci failed');
+    expect(h.calls.slice(-1)).toEqual([`${deployDir}> git checkout --detach 1111111111111111111111111111111111111111`]);
+    expect(h.calls.some((call) => call.includes('restart') || call.includes('npm run build'))).toBe(false);
+  });
+
+  it('prints a rollback hint when the copy cannot be put back', async () => {
+    const h = deployHarness();
+    answer(h, 'npm run build', fail());
+    answer(h, 'git checkout --detach 1111111111111111111111111111111111111111', fail());
+    expect(await serviceMain(h.deps)).toBe(1);
+    expect(h.errors.join('\n')).toContain('could not put the deployed copy back on 1111111');
+    expect(h.errors.join('\n')).toContain('Roll back with: npm run deploy -- 1111111111111111111111111111111111111111');
+  });
+
+  it('puts the copy back after a build failure, and prints a rollback hint after a health failure', async () => {
     const h = deployHarness();
     h.deps.argv = ['deploy', 'release'];
     answer(h, 'npm run build', fail());
     expect(await serviceMain(h.deps)).toBe(1);
     expect(h.calls).toContain(`${deployDir}> git checkout --detach release`);
-    expect(h.errors.join('\n')).toContain('npm run deploy -- 1111111111111111111111111111111111111111');
+    expect(h.calls).toContain(`${deployDir}> git checkout --detach 1111111111111111111111111111111111111111`);
+    expect(h.errors.join('\n')).toContain('the deployed copy is back on 1111111; the running service was not restarted');
 
     const health = deployHarness();
     health.deps.waitForHealth = () => Promise.resolve(false);
