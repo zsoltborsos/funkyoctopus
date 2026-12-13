@@ -12,13 +12,6 @@ Rules for all work:
 - Friction found while using FO becomes an evidence-backed task here or is
   discarded.
 
-## Tests use their own home folder
-
-- **`tests-own-home`** (queued in Helmraiser 2026-12-13). The default suite reads the real
-  `~/.funkyoctopus/vault.json`; on a machine without it, with a home that cannot be written,
-  59 tests fail. With a temporary `HOME` the whole suite passes there. This is the last step
-  before Helmraiser runs FO's checks on the work laptop.
-
 ## T4 — Helmraiser loop
 
 **Evidence:** the Helmraiser view covers the happy path (scout, queue,

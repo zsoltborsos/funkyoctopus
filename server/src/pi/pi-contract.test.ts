@@ -85,7 +85,8 @@ function packageNameAbove(path: string): string | null {
  * a package that is missing is skipped, never installed.
  */
 async function piCrewExtensionDir(): Promise<string | null> {
-  const agentDir = getAgentDir();
+  // Tests run with a temporary HOME; scripts/test-home.ts passes the real agent folder.
+  const agentDir = process.env.FUNKYOCTOPUS_TEST_PI_AGENT_DIR ?? getAgentDir();
   const file = join(agentDir, 'settings.json');
   if (!existsSync(file)) return null;
   const settingsManager = SettingsManager.inMemory(JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>);
