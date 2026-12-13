@@ -21,6 +21,7 @@ export default defineConfig({
     strictPort: true,
   },
   test: {
+    globalSetup: './scripts/test-home.ts',
     projects: [
       {
         extends: true,

@@ -282,7 +282,10 @@ npm run test:runtime   # opt-in: real embedded pi and real model calls (needs cr
 
 `verify` is hermetic: no test starts a sidecar, a model, a CLI or an updater,
 or touches your real `~/.pi`, `~/.helmraiser` or `~/.leeboard`. A husky
-pre-commit hook runs it. `verify:tools` is not part of the hook; run it when a
+pre-commit hook runs it. Each default Vitest invocation gives both projects a
+temporary `HOME` and removes it on exit; opt-in runtime tests retain your normal
+`HOME` for the installed pi and Claude Code setup.
+`verify:tools` is not part of the hook; run it when a
 change touches `tools/`. There is no CI. Contributors and coding agents:
 read [`AGENTS.md`](AGENTS.md) for the repository rules, and
 [`CURRENT_STATE.md`](CURRENT_STATE.md) and [`TASKS.md`](TASKS.md) for what is
