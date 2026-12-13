@@ -778,7 +778,8 @@ describe('fo send', () => {
     });
     const stdin = new PassThrough();
     const runPromise = run(['send', '-'], url, { stdin });
-    await new Promise((r) => setTimeout(r, 50));
+    // Break the pipe only once it is being read, or the error has no listener.
+    await vi.waitFor(() => expect(stdin.listenerCount('readable')).toBeGreaterThan(0), 5_000);
     stdin.destroy(new Error('pipe broke'));
     const result = await runPromise;
     expect(result.code).toBe(2);
