@@ -106,9 +106,9 @@ Remaining:
 
 - Chat fork (pi and Claude tabs).
 - Project view: a read-only view of the open folder's `TASKS.md`, `CURRENT_STATE.md` and
-  `docs/known-issues.md`. It renders the Markdown as it is, and uses a state-files checker's
-  JSON output (tasks, issues, status, private markers) when one is installed; private items
-  show, labelled. FO reads the files and stores nothing (non-goal 7).
+  `docs/known-issues.md`. It renders the Markdown as it is, and can use an optional external
+  checker's JSON output (tasks, issues, status, private markers) when one is configured;
+  private items show, labelled. FO reads the files and stores nothing (non-goal 7).
 - "Remember this" from a message or the composer: FO hands the text to the
   session's agent or calls `lb`; FO stores nothing itself (non-goal 7).
 - FO release update check.
