@@ -291,9 +291,7 @@ Nothing above is stubbed; every control reaches the sidecar.
 - No CI. All gates run locally; the pre-commit hook runs `verify`.
 - Repository: `github.com/zsoltborsos/funkyoctopus`, restarted on
   2026-11-23 from one fresh commit of the cleaned tree, and **public** since
-  2026-11-24 (owner's decision). The earlier history is kept in the private
-  archive repo `funkyoctopus-archive`. Helmraiser and Leeboard are still
-  private repos.
+  2026-11-24 (owner's decision). The earlier history is kept privately.
 
 ## Verification baseline (2026-11-29)
 
