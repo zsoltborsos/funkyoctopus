@@ -12,7 +12,7 @@ FO is a local, single-user browser cockpit for coding agents on Linux. It runs p
 (embedded) and Claude Code as chat engines, shows Leeboard's rules, holds and inbox
 beside the chat, and drives Helmraiser runs from queue to merge. Everything in "What is
 built" reaches the real sidecar; nothing is stubbed.
-Being built next: showing a running Helmraiser intake check in the jobs view (T8).
+Nothing is being built right now; the next pick comes from Later in `TASKS.md`.
 Waiting on the owner: one live retry and one live rework of a Helmraiser run from FO
 (T4.3, T4.4).
 Main gaps: no chat fork, and any local process can drive the sidecar (no local-client
@@ -241,7 +241,8 @@ table method is unregistered. Results are not checked at runtime.
   Leeboard itself (decision 14). A missing `lb` shows one dim "not installed —
   FunkyOctopus works without it" line with a link.
 - **Helmraiser** (`src/features/jobs/`) — a `queue | dashboard` switch.
-  - Queue view: a "LAST 24H" headline strip; RUNNING (ABORT, run log),
+  - Queue view: a "LAST 24H" headline strip; a running intake or preflight check as
+    `<project>: checking a task before queueing · <n> min` (T8, 2026-12-16); RUNNING (ABORT, run log),
     AWAITING YOUR APPROVAL (plan, scope and merge rows: APPROVE, confirm-first
     REJECT, REWORK with a note and/or rebase and earlier rounds; REVIEW with
     summary, verdict and diff stat; review in the originating chat or a fresh
@@ -312,7 +313,7 @@ Nothing above is stubbed; every control reaches the sidecar.
 ## Verification baseline (2026-11-29)
 
 - `npm run verify` (`tsc -b` strict + ESLint with `any`/unused as errors +
-  Vitest): 3243 passed, 1 skipped, in 163 files. Whole run 132 s wall; Vitest
+  Vitest): 3243 passed, 1 skipped, in 163 files (3272 passed in 164 files on 2026-12-16). Whole run 132 s wall; Vitest
   took 44.7 s at a load average of about 6 on 8 cores (2026-11-29, sampled
   after the run).
   Two Vitest projects: `browser` (`src/`, jsdom) and `node` (`server/`,

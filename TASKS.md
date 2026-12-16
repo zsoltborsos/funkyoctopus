@@ -68,20 +68,6 @@ there is no way to find an older or landed run from FO.
 cost and reworks through `show --json` / `log --json` and the existing
 RunLog.
 
-## T8 — Show a running intake check
-
-- Status: doing
-- Updated: 2026-12-16
-- Summary: The jobs view shows when Helmraiser is checking a task before queueing it.
-
-**Evidence:** the check takes up to about ten minutes and FO looks idle meanwhile (owner,
-2026-12-13). Helmraiser already reports it as `preflight_check` in `status --json`. Queued
-in Helmraiser as `intake-check-row` (2026-12-16).
-
-**Acceptance:** while a check runs, the jobs view shows `<project>: checking a task before
-queueing` with the elapsed minutes, updating each minute; nothing shows otherwise.
-Screenshot-reviewed.
-
 ## Later (headlines only)
 
 - Chat fork (pi and Claude tabs).
