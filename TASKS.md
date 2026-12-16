@@ -1,4 +1,6 @@
 # FunkyOctopus — Confirmed Tasks
+<!-- state-files: 1 -->
+Next free ID: T8
 
 Only current, evidence-backed work belongs here. Remove completed tasks rather
 than preserving a progress history. Later tranches are headlines; their slices
@@ -29,6 +31,9 @@ Rules for every slice:
 - Visual review applies to each UI slice.
 
 ### T4.3 Retry a failed run — live check
+- Status: waiting
+- Updated: 2026-12-16
+- Summary: Retrying a failed Helmraiser run from FO works in tests; one real retry still has to be tried.
 
 **Evidence:** RETRY and RETRY (IMPLEMENT) on failed rows go through the
 owner-only, Vault-gated `helmraiser.retry {runId, implement?}` seam
@@ -39,6 +44,9 @@ failed run has been retried from FO.
 `failed`. It waits for the owner.
 
 ### T4.4 Rework a run awaiting merge — live check
+- Status: waiting
+- Updated: 2026-12-16
+- Summary: Sending a Helmraiser run back for rework from FO works in tests; one real rework still has to be tried.
 
 **Evidence:** REWORK on awaiting-merge rows goes through the owner-only,
 Vault-gated `helmraiser.rework {runId, note?, rebase?}` seam
@@ -49,6 +57,9 @@ cover it, but no real rework has been sent from FO.
 for the owner.
 
 ### T4.5 Run lookup (later)
+- Status: waiting
+- Updated: 2026-12-16
+- Summary: Find and open any past Helmraiser run from FO, not only recent failures.
 
 **Evidence:** the dashboard shows recent failed runs with their RunLog, but
 there is no way to find an older or landed run from FO.
@@ -56,34 +67,6 @@ there is no way to find an older or landed run from FO.
 **Acceptance:** find any past run, then open its timeline, verify, review,
 cost and reworks through `show --json` / `log --json` and the existing
 RunLog.
-
-## T5 — Open source (owner decisions 2026-11-23)
-
-**Evidence:** the coordinator's request
-`request-brainstorm-with-the-owner-what-funkyocto-b6a9` (MIT, single-user,
-local-only, shared as-is, one tool family with Helmraiser and Leeboard). On
-2026-11-23 gitleaks found no secrets in 413 commits or the tree, but the
-history carries the owner's email on every commit, private work and project
-names, a LAN address and real home-directory paths in 23 tracked files.
-GitHub PRs #1 and #2 keep old commits reachable, so a clean history needs a
-new repo.
-
-Owner decisions:
-- FO is the tool that ties Helmraiser and Leeboard together and shows what
-  they do under the hood. It drives any agent, and it can be the main driver.
-  HR and Leeboard stay usable without it, and FO works without them.
-- Description agreed (reply on the request). Tagline: "Your agents and tools,
-  all within a tentacle's reach." The alternate is "There's a tentacle for
-  all your agent needs."
-- Clean history. Rename this repo to a private archive that keeps the full
-  history and recreate `funkyoctopus` with one fresh commit. The owner made
-  it public on 2026-11-24, without waiting for the coordinator's brief.
-- Linux only, stated in the README. No installer: setup scripts or skills.
-- Screenshots use demo data, never the owner's projects, and wait for the
-  owner's UI tweaks.
-
-The tree was cleaned (T5.1–T5.5, T5.7), then lifted into a fresh repo as
-one commit (T5.6, 2026-11-23). What remains is under Later.
 
 ## T7 — Architecture deepening (review 2026-11-28)
 
@@ -98,9 +81,16 @@ Rules for every slice:
 - A slice touching a file that `tools/pi-upkeep` imports also runs
   `verify:tools`.
 
-Remaining:
-- T7.5 Extract the Claude frame router from `ClaudeCodeChat` (router only,
-  behaviour unchanged). Startable: the T7 queue has landed (2026-11-29).
+### T7.5 Extract the Claude frame router
+- Status: next
+- Updated: 2026-12-16
+- Summary: Move the code that routes Claude Code messages out of the chat component, without changing behaviour.
+
+**Evidence:** the router still lives inside `ClaudeCodeChat`; the rest of the T7 queue
+landed on 2026-11-29, so this slice can start.
+
+**Acceptance:** the router is its own module with tests through its interface,
+`ClaudeCodeChat` uses it, and behaviour is unchanged (`npm run verify` green).
 
 ## Later (headlines only)
 
@@ -116,7 +106,7 @@ Remaining:
   drive the sidecar (`CURRENT_STATE.md`, Known gaps). Candidates include a
   per-user token for `fo` and other non-browser clients, or a Unix socket
   with owner-only permissions.
-- Demo mode and screenshots, in the branded theme (owner deferred UI tweaks
-  2026-11-23).
+- Demo mode and screenshots, in the branded theme, using demo data and never the owner's
+  projects (owner deferred UI tweaks 2026-11-23).
 - GitHub social preview upload (`docs/brand/funkyoctopus-social.png`, the
   repository's Settings): the owner's manual step.

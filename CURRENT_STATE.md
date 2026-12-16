@@ -1,8 +1,22 @@
 # FunkyOctopus — Current State
+<!-- state-files: 1 -->
+As of: 2026-12-16 (main @ aa74033)
 
 Measured present truth: what is built, how it runs, how it is verified, what
-is missing, and the decisions in force. Last measured 2026-11-29. Git history
-holds everything older; this file is not a diary (see `AGENTS.md`).
+is missing, and the decisions in force. Each measured claim carries its own date;
+the fullest measurement is 2026-11-29. Git history holds everything older; this
+file is not a diary (see `AGENTS.md`).
+
+## Summary
+FO is a local, single-user browser cockpit for coding agents on Linux. It runs pi
+(embedded) and Claude Code as chat engines, shows Leeboard's rules, holds and inbox
+beside the chat, and drives Helmraiser runs from queue to merge. Everything in "What is
+built" reaches the real sidecar; nothing is stubbed.
+Being built next: the Claude frame router extraction (T7.5).
+Waiting on the owner: one live retry and one live rework of a Helmraiser run from FO
+(T4.3, T4.4).
+Main gaps: no chat fork, and any local process can drive the sidecar (no local-client
+authentication yet). The repo is public; all gates run locally, with no CI.
 
 ## Product shape
 

@@ -74,6 +74,13 @@ Maintain them as follows:
   force" — not as separate ADR or plan files. Decision numbers are stable:
   code cites them, so retire a decision by removing it, never by renumbering.
 
+Both files carry a `<!-- state-files: 1 -->` line and fixed fields, so tools can read
+them. A task is a heading that starts with its ID, with `Status` (`next`, `doing`,
+`blocked` or `waiting`), `Updated` (`YYYY-MM-DD`), an optional one-sentence `Summary`,
+then `**Evidence:**` and `**Acceptance:**`; a heading with child tasks is a group and
+needs none. Give a new task the `Next free ID` and raise that line. `CURRENT_STATE.md`
+keeps its `As of:` line and a `## Summary` of at most 15 lines current.
+
 `fo-state-scribe` exists to keep these two files honest after a slice lands;
 use it (or do the same by hand) rather than leaving them stale.
 
