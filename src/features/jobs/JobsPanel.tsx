@@ -27,6 +27,7 @@ import { ScoutedDrafts } from './ScoutedDrafts.tsx';
 import { ScoutControls } from './ScoutControls.tsx';
 import { HelmraiserDashboard } from './HelmraiserDashboard.tsx';
 import { HeadlineStrip } from './HeadlineStrip.tsx';
+import { PreflightCheck } from './PreflightCheck.tsx';
 import {
   MAX_HELMRAISER_TASK_BODY_CHARS,
   parseHelmraiserTaskBlock,
@@ -117,6 +118,7 @@ export function JobsPanel() {
   // reads that tab and the queued task records it, even if another is shown since.
   const [pinned, setPinned] = useState<ChatSource | null>(null);
   const status = jobs.status;
+  const preflightCheck = status?.preflight_check ?? null;
   const running = status?.running ?? [];
   const resuming = status?.resuming ?? [];
   const awaiting = status?.awaiting ?? [];
@@ -383,6 +385,9 @@ export function JobsPanel() {
           <ScoutControls status={status} onRefresh={jobs.refresh} disabled={busy} />
           <ScoutedDrafts refreshToken={status} onQueueSuccess={jobs.refresh} />
           <ScoutedDrafts mode="unqueued" refreshToken={status} onQueueSuccess={jobs.refresh} />
+          {view === 'queue' && (
+            <PreflightCheck check={preflightCheck} projectName={preflightCheck ? segmentOf(preflightCheck.repo) : ''} />
+          )}
           {running.length > 0 && (
             <>
               <h3 className="font-mono text-xs text-muted">RUNNING ({running.length})</h3>
@@ -460,7 +465,7 @@ export function JobsPanel() {
               {failed.length > FAILED_SHOWN && <p className="font-mono text-xs text-muted">+{failed.length - FAILED_SHOWN} more</p>}
             </>
           )}
-          {emptyQueue && <p className="font-mono text-sm text-muted">queue empty</p>}
+          {emptyQueue && !preflightCheck && <p className="font-mono text-sm text-muted">queue empty</p>}
       </div>
     </section>
   );
