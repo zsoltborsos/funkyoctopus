@@ -7,6 +7,7 @@
   "running": [
     {"run_id": "e1fba81e-9ac9-4421-af2c-9a28dc79da8e", "task": "-home-example-projects-helmraiser:planned-runs", "stage": "implement", "iteration": 1, "cost_usd": 2.0657, "minutes": 7, "project": "/home/example/projects/helmraiser", "id": "planned-runs", "title": "Planned runs: a strong model plans, the cheap implementer follows the plan", "origin": null}
   ],
+  "preflight_check": {"pid": 1073642, "process_start_token": "12345678", "repo": "/home/example/projects/demo-api", "started_at": 1790278000},
   "awaiting_count": 1,
   "failed_24h_count": 1,
   "spend": {

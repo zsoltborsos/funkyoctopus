@@ -1,13 +1,20 @@
-import type { HelmraiserStatus } from '@shared/transport/protocol.ts';
+import type { HelmraiserPreflightCheck, HelmraiserStatus } from '@shared/transport/protocol.ts';
+
+export const PREFLIGHT_CHECK: HelmraiserPreflightCheck = {
+  pid: 1073642,
+  process_start_token: '12345678',
+  repo: '/home/example/projects/demo-api',
+  started_at: 1790278000,
+};
 
 /**
  * A historical status ledger fixture adapted to Helmraiser's shape
  * (see `server/src/helmraiser/fixtures/status.json`), typed against the wire
- * contract. The default retains that ledger fixture; the opt-in scope row
- * represents the supplied newer contract, not a live recording. Each call
- * returns a fresh object so tests can override values without leaking mutations.
+ * contract. The scope row and active preflight check are opt-in examples of
+ * newer output, not live recordings. Each call returns a fresh object so
+ * tests can override values without leaking mutations.
  */
-export function makeHelmraiserStatus(options: { includeScope?: boolean } = {}): HelmraiserStatus {
+export function makeHelmraiserStatus(options: { includeScope?: boolean; includePreflightCheck?: boolean } = {}): HelmraiserStatus {
   const status: HelmraiserStatus = {
     updated_at: '2026-09-24T19:26:01.881383+00:00',
     queued_count: 1,
@@ -35,6 +42,7 @@ export function makeHelmraiserStatus(options: { includeScope?: boolean } = {}): 
         origin: null,
       },
     ],
+    preflight_check: options.includePreflightCheck ? { ...PREFLIGHT_CHECK } : null,
     awaiting_count: 1,
     failed_24h_count: 1,
     spend: {

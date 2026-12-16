@@ -1110,12 +1110,24 @@ export interface HelmraiserCancelScoutsResult {
   not_pending: string[];
 }
 
+export interface HelmraiserPreflightCheck {
+  pid: number;
+  /** Opaque process identity token. */
+  process_start_token: string | null;
+  /** Repository root path. */
+  repo: string;
+  /** Unix seconds. */
+  started_at: number;
+}
+
 /** The full `helmraiser status --json` ledger snapshot. */
 export interface HelmraiserStatus {
   updated_at: string;
   queued_count: number;
   queue_next: HelmraiserQueueEntry[];
   running: HelmraiserStatusRunning[];
+  /** Current preflight check, null when idle; older Helmraiser output omits it. */
+  preflight_check?: HelmraiserPreflightCheck | null;
   awaiting_count: number;
   failed_24h_count: number;
   spend: Record<string, { '5h': number; '7d': number; '30d': number }>;
