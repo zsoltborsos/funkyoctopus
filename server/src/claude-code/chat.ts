@@ -38,6 +38,7 @@ import { resolveClaudeBin } from './cli.ts';
 import { messageOf } from '../util/errors.ts';
 import { isRecord } from '../util/records.ts';
 import { CLAUDE_NOT_LOGGED_IN, ChunkMapper, NOT_LOGGED_IN_MESSAGE } from './chunks.ts';
+import { deliver, settleTurn, startTurn, type FrameRouterEffects, type FrameRoutingState, type Turn } from './frame-router.ts';
 import { CLAUDE_PROVIDER, FALLBACK_MODELS, toModelOption, type ClaudeModelCache } from './models.ts';
 import { claudeCommands, lastKnownCommands, rememberCommands, type ClaudeCommandCache } from './commands.ts';
 import { sessionIdOf, sessionPath, toSessionInfo, type ClaudeSessionStore, type StoredSession } from './sessions.ts';
@@ -220,55 +221,10 @@ function promptContent(text: string, images: ChatTurnOptions['images']): UserCon
  */
 const HOOK_TIMEOUT_SECONDS = 600;
 
-/**
- * One prompt of the owner's and the turn it starts. The prompt carries `uuid`;
- * the CLI stamps it on the turn it starts for that prompt, which is how this
- * turn is told from one the CLI starts on its own.
- */
-interface Turn {
-  uuid: ReturnType<typeof randomUUID>;
-  /** The client that sent the prompt, for what its turn announces to the others. */
-  origin: string | null;
-  queue: AsyncQueue<ChatChunk>;
-  /** The request's abort signal: Esc, or the socket closing. */
-  signal: AbortSignal;
-  /** The owner stopped it: it is still draining, but nothing of it is shown or allowed. */
-  stopped: boolean;
-  /** Its `system/init` has arrived. */
-  started: boolean;
-  /** Its `result` has been consumed, or the session died: the CLI is done with it. */
-  done: boolean;
-  /** Resolves when `done` becomes true. */
-  settled: Promise<void>;
-  settle: () => void;
-}
-
-/**
- * Whose messages are arriving now, decided at each `system/init` (a turn's
- * first frame) and cleared by its `result`: `human` is the owner's live turn,
- * `stopped` one of the owner's that was stopped before it began, `foreign` a turn
- * the CLI started by itself (a finished background task, a cron).
- */
-type Routing = 'idle' | 'human' | 'stopped' | 'foreign';
-
 /** One live `claude` process: a streaming-input `query` that serves many turns. */
-interface Session {
+interface Session extends FrameRoutingState {
   query: ClaudeQuery;
   input: AsyncQueue<SDKUserMessage>;
-  mapper: ChunkMapper;
-  /** The owner's latest prompt; once `done`, no longer live. */
-  turn: Turn | null;
-  routing: Routing;
-  /** Set while a `foreign` turn runs; a send waits it out. */
-  foreign: { promise: Promise<void>; resolve: () => void } | null;
-  /** The owner's turn whose messages are arriving now (`human` or `stopped` routing). */
-  active: Turn | null;
-  /**
-   * Whether this CLI stamps the turns it starts for a prompt. Assumed, which is
-   * what 2.1.302 does: an unstamped turn is then not the owner's. `absent` only on
-   * evidence of an older CLI, which is then trusted by position.
-   */
-  stamping: 'assumed' | 'seen' | 'absent';
   /** The working folder the process was started in. */
   root: string;
   /** The SDK's session id, known from the first `system/init`. */
@@ -276,7 +232,6 @@ interface Session {
   /** The first prompt, as the title of a session that has no name. */
   title: string | null;
   created: number;
-  modified: number;
   /** The model and effort the process is on, as last asked for. */
   model: string | undefined;
   effort: Effort | undefined;
@@ -313,13 +268,6 @@ function liveTurn(session: Session | undefined): Turn | null {
   return session?.routing === 'human' && session.turn && !session.turn.stopped ? session.turn : null;
 }
 
-/** The prompt uuids a frame says it answers; null when the CLI stamped nothing on it. */
-function stampsOf(message: Record<string, unknown>): string[] | null {
-  const many = message.user_message_uuids;
-  if (Array.isArray(many)) return many.filter((uuid): uuid is string => typeof uuid === 'string');
-  return typeof message.user_message_uuid === 'string' ? [message.user_message_uuid] : null;
-}
-
 /** `promise`'s value, or null as soon as `signal` aborts (the promise is left to finish on its own). */
 function orAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T | null> {
   return new Promise((resolve, reject) => {
@@ -353,10 +301,6 @@ function within<T>(promise: Promise<T>, ms: number, message: string): Promise<T>
 /** What a send is told when its process ended, or its chat was replaced, before the prompt went out. */
 const sessionEnded = (): WireCallError =>
   new WireCallError('the Claude Code session ended — send again', 'claude_exited');
-
-/** What the owner is told when a prompt is over and no turn of it was ever shown. */
-const noAnswerError = (): WireCallError =>
-  new WireCallError('Claude Code ended this prompt without showing an answer — send it again', 'claude_no_answer');
 
 /** Resolves when `promise` does, or as soon as `signal` aborts. */
 function untilAborted(promise: Promise<void>, signal: AbortSignal): Promise<void> {
@@ -668,6 +612,13 @@ export class ClaudeCodeChat {
    * live turn gets its chunks, and anything else is dropped (decision 12, limit 2).
    */
   private async pump(session: Session): Promise<void> {
+    const effects: FrameRouterEffects = {
+      interrupt: () => {
+        void session.query.interrupt().catch(() => undefined);
+      },
+      signedOut: () => this.deps.sessions.signedOut?.(),
+      close: (error) => this.closeSession(session, error),
+    };
     try {
       for await (const message of session.query) {
         if (!isRecord(message)) continue;
@@ -678,12 +629,12 @@ export class ClaudeCodeChat {
             this.readModels(session);
           }
           this.noteTerminalCommands(session, (message as Record<string, unknown>).terminal_slash_commands);
-          this.startTurn(session, message);
+          startTurn(session, message, effects);
         }
         if (message.type === 'system' && message.subtype === 'commands_changed' && Array.isArray(message.commands)) {
           this.keepCommands(session, message.commands);
         }
-        if (this.deliver(session, message)) return;
+        if (deliver(session, message, effects)) return;
       }
       this.closeSession(session, new WireCallError('Claude Code stopped unexpectedly', 'claude_exited'));
     } catch (error) {
@@ -692,127 +643,6 @@ export class ClaudeCodeChat {
         new WireCallError(`Claude Code stopped unexpectedly — ${messageOf(error)}`, 'claude_exited'),
       );
     }
-  }
-
-  /**
-   * A turn begins. It is the owner's if the CLI stamped it with the live prompt's
-   * uuid. The CLI is assumed to stamp (2.1.302 does), so an unstamped turn is one
-   * it started by itself, or the tail of a prompt the owner stopped before it
-   * began: both are interrupted at once and dropped, by a plain interrupt so a
-   * prompt waiting behind them still runs. Only an init that reports its
-   * capabilities without `msg_lifecycle_v1`, the protocol that echoes prompt
-   * uuids, shows an older CLI, and that one is trusted by position instead.
-   */
-  private startTurn(session: Session, init: Record<string, unknown>): void {
-    // An init inside a turn (a re-initialisation) starts nothing.
-    if (session.routing !== 'idle') return;
-    const stamps = stampsOf(init);
-    if (stamps !== null) session.stamping = 'seen';
-    else if (
-      session.stamping === 'assumed' &&
-      Array.isArray(init.capabilities) &&
-      !init.capabilities.includes('msg_lifecycle_v1')
-    ) {
-      session.stamping = 'absent';
-    }
-    const turn = session.turn;
-    const ours =
-      turn !== null &&
-      !turn.done &&
-      (stamps !== null ? stamps.includes(turn.uuid) : session.stamping === 'absent' && !turn.started);
-    if (ours) {
-      turn.started = true;
-      session.active = turn;
-      if (!turn.stopped) {
-        session.routing = 'human';
-        return;
-      }
-      session.routing = 'stopped';
-    } else {
-      session.routing = 'foreign';
-      let resolve = (): void => undefined;
-      const promise = new Promise<void>((done) => {
-        resolve = done;
-      });
-      session.foreign = { promise, resolve };
-    }
-    void session.query.interrupt().catch(() => undefined);
-  }
-
-  /** Hands one frame to the turn it belongs to; true when it closed the session. */
-  private deliver(session: Session, message: Record<string, unknown>): boolean {
-    if (message.type === 'rate_limit_event') {
-      session.mapper.map(message);
-      return false;
-    }
-    if (message.type === 'command_lifecycle') {
-      this.lifecycle(session, message);
-      return false;
-    }
-    const active = session.active;
-    if (message.type !== 'result') {
-      if (session.routing !== 'human' || !active) return false;
-      for (const chunk of session.mapper.map(message).chunks) active.queue.push(chunk);
-      return false;
-    }
-    const stamps = stampsOf(message);
-    // The owner's live prompt, if this result names it: it ends then, whatever turn is current.
-    const named = session.turn && !session.turn.done && stamps?.includes(session.turn.uuid) ? session.turn : null;
-    if (session.routing === 'human' && active) {
-      // A result that names another prompt is not this turn's end.
-      if (stamps !== null && !stamps.includes(active.uuid)) {
-        if (named) this.noAnswer(named);
-        return false;
-      }
-      const step = session.mapper.map(message);
-      for (const chunk of step.chunks) active.queue.push(chunk);
-      session.modified = Date.now();
-      const error = step.end?.error;
-      if (error instanceof WireCallError && error.code === CLAUDE_NOT_LOGGED_IN) {
-        this.deps.sessions.signedOut?.();
-        // A process started logged out would never see a later `/login`.
-        this.closeSession(session, error);
-        return true;
-      }
-      if (error) active.queue.fail(error);
-      else active.queue.close();
-      this.settle(active);
-    } else if (session.routing === 'stopped' && active) {
-      if (stamps === null || stamps.includes(active.uuid)) this.settle(active);
-    } else if (session.routing === 'foreign') {
-      session.foreign?.resolve();
-      session.foreign = null;
-    }
-    session.routing = 'idle';
-    session.active = null;
-    if (named && !named.done) this.noAnswer(named);
-    return false;
-  }
-
-  /**
-   * The CLI's own word on a prompt (`msg_lifecycle_v1`). One it completed or
-   * cancelled without ever starting a turn for it (its error path emits no
-   * `init`) is over, though no result may follow.
-   */
-  private lifecycle(session: Session, frame: Record<string, unknown>): void {
-    const turn = session.turn;
-    if (!turn || turn.done || turn.started || frame.command_uuid !== turn.uuid) return;
-    if (frame.state === 'completed' || frame.state === 'cancelled') this.noAnswer(turn);
-  }
-
-  /**
-   * End a prompt whose turn the engine never saw: nothing of it was shown. The
-   * owner is told, unless they stopped it themselves.
-   */
-  private noAnswer(turn: Turn): void {
-    if (turn.stopped) turn.queue.close();
-    else turn.queue.fail(noAnswerError());
-    this.settle(turn);
-  }
-
-  private settle(turn: Turn): void {
-    turn.done = true;
-    turn.settle();
   }
 
   /**
@@ -1070,7 +900,7 @@ export class ClaudeCodeChat {
     if (!turn) return;
     if (error) turn.queue.fail(error);
     else turn.queue.close();
-    this.settle(turn);
+    settleTurn(turn);
   }
 
   /** Stream one assistant turn for `text`, honouring cancellation via `signal`. */
@@ -1108,7 +938,7 @@ export class ClaudeCodeChat {
         if (!draining) break;
         await untilAborted(draining, signal);
         if (signal.aborted) {
-          if (stale) this.settle(stale);
+          if (stale) settleTurn(stale);
           session.foreign?.resolve();
           session.foreign = null;
           return;
@@ -1169,7 +999,7 @@ export class ClaudeCodeChat {
         // never produces a `result`, so the receipt is what ends its turn.
         session.query.interrupt({ cancelQueued: true }).then(
           (receipt) => {
-            if (receipt?.cancelled?.includes(turn.uuid)) this.settle(turn);
+            if (receipt?.cancelled?.includes(turn.uuid)) settleTurn(turn);
           },
           () => undefined,
         );
