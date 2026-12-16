@@ -1,6 +1,6 @@
 # FunkyOctopus — Confirmed Tasks
 <!-- state-files: 1 -->
-Next free ID: T8
+Next free ID: T9
 
 Only current, evidence-backed work belongs here. Remove completed tasks rather
 than preserving a progress history. Later tranches are headlines; their slices
@@ -82,15 +82,30 @@ Rules for every slice:
   `verify:tools`.
 
 ### T7.5 Extract the Claude frame router
-- Status: next
+- Status: doing
 - Updated: 2026-12-16
 - Summary: Move the code that routes Claude Code messages out of the chat component, without changing behaviour.
 
 **Evidence:** the router still lives inside `ClaudeCodeChat`; the rest of the T7 queue
-landed on 2026-11-29, so this slice can start.
+landed on 2026-11-29, so this slice can start. Queued in Helmraiser as
+`claude-frame-router` (2026-12-16).
 
 **Acceptance:** the router is its own module with tests through its interface,
 `ClaudeCodeChat` uses it, and behaviour is unchanged (`npm run verify` green).
+
+## T8 — Show a running intake check
+
+- Status: doing
+- Updated: 2026-12-16
+- Summary: The jobs view shows when Helmraiser is checking a task before queueing it.
+
+**Evidence:** the check takes up to about ten minutes and FO looks idle meanwhile (owner,
+2026-12-13). Helmraiser already reports it as `preflight_check` in `status --json`. Queued
+in Helmraiser as `intake-check-row` (2026-12-16).
+
+**Acceptance:** while a check runs, the jobs view shows `<project>: checking a task before
+queueing` with the elapsed minutes, updating each minute; nothing shows otherwise.
+Screenshot-reviewed.
 
 ## Later (headlines only)
 
