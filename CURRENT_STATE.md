@@ -12,7 +12,7 @@ FO is a local, single-user browser cockpit for coding agents on Linux. It runs p
 (embedded) and Claude Code as chat engines, shows Leeboard's rules, holds and inbox
 beside the chat, and drives Helmraiser runs from queue to merge. Everything in "What is
 built" reaches the real sidecar; nothing is stubbed.
-Being built next: the Claude frame router extraction (T7.5).
+Being built next: showing a running Helmraiser intake check in the jobs view (T8).
 Waiting on the owner: one live retry and one live rework of a Helmraiser run from FO
 (T4.3, T4.4).
 Main gaps: no chat fork, and any local process can drive the sidecar (no local-client
@@ -117,7 +117,9 @@ table method is unregistered. Results are not checked at runtime.
   child gets `claudeChildEnv`, which strips only parent-session markers and
   passes the user's own sign-in settings through (decision 12, limit 4); the
   binary is `CLAUDE_BIN` via `pathToClaudeCodeExecutable`
-  (`stubs/no-claude-binary` replaces the SDK's bundled one).
+  (`stubs/no-claude-binary` replaces the SDK's bundled one). Which prompt each
+  Claude Code frame belongs to is decided in `frame-router.ts`, with its own tests
+  (T7.5, 2026-12-16).
 - **Leeboard seam** (`server/src/seams/leeboard.ts`, `server/src/leeboard/`) —
   read-only calls to the `lb` CLI; each failure is an in-band `error`. A
   missing `lb` is a `not_installed` backend, logged once per process. Every

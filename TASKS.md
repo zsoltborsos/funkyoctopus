@@ -68,31 +68,6 @@ there is no way to find an older or landed run from FO.
 cost and reworks through `show --json` / `log --json` and the existing
 RunLog.
 
-## T7 — Architecture deepening (review 2026-11-28)
-
-**Evidence:** a second architecture review (`main` @ `bcf7840`) after T6
-landed. Each candidate is explored with the owner, then either queued in
-Helmraiser with its own acceptance block or dropped.
-
-Rules for every slice:
-- Behaviour-preserving, except for rule changes the owner decides and the
-  brief states.
-- Tests go through the new module's interface.
-- A slice touching a file that `tools/pi-upkeep` imports also runs
-  `verify:tools`.
-
-### T7.5 Extract the Claude frame router
-- Status: doing
-- Updated: 2026-12-16
-- Summary: Move the code that routes Claude Code messages out of the chat component, without changing behaviour.
-
-**Evidence:** the router still lives inside `ClaudeCodeChat`; the rest of the T7 queue
-landed on 2026-11-29, so this slice can start. Queued in Helmraiser as
-`claude-frame-router` (2026-12-16).
-
-**Acceptance:** the router is its own module with tests through its interface,
-`ClaudeCodeChat` uses it, and behaviour is unchanged (`npm run verify` green).
-
 ## T8 — Show a running intake check
 
 - Status: doing
