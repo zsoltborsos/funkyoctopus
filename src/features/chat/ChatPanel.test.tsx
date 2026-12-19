@@ -1504,6 +1504,11 @@ describe('ChatPanel composer while a turn streams', () => {
     await user.keyboard('{Enter}');
     expect(screen.getByRole('button', { name: 'STOP' })).toBeInTheDocument();
 
+    const notPrevented = fireEvent.keyDown(composer(), { key: 'Escape', isComposing: true });
+    expect(sink.cancelled).toBe(false);
+    expect(screen.getByRole('button', { name: 'STOP' })).toBeInTheDocument();
+    expect(notPrevented).toBe(true);
+
     await user.keyboard('{Escape}');
     expect(sink.cancelled).toBe(true);
     expect(await screen.findByRole('button', { name: 'SEND' })).toBeInTheDocument();

@@ -403,7 +403,7 @@ export function ChatPanel() {
   const keyHandler = useRef<(e: globalThis.KeyboardEvent) => void>(() => undefined);
   useEffect(() => {
     keyHandler.current = (e) => {
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || e.isComposing) return;
       if (isNewChatShortcut(e)) {
         e.preventDefault();
         startNewChat();
