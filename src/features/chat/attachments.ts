@@ -28,7 +28,11 @@ export function pathsFromText(text: string): string[] | null {
   for (const line of lines) {
     const uri = FILE_URI.exec(line);
     if (uri) {
-      paths.push(decodeURIComponent(uri[1]!));
+      try {
+        paths.push(decodeURIComponent(uri[1]!));
+      } catch {
+        return null;
+      }
     } else if (PATH_LINE.test(line)) {
       paths.push(line);
     } else {

@@ -8,6 +8,21 @@ describe('pathsFromText', () => {
     expect(pathsFromText('file:///home/z/My%20Pictures/s.png')).toEqual(['/home/z/My Pictures/s.png']);
   });
 
+  it.each([
+    ['an invalid percent escape', 'file:///tmp/100%notes.txt'],
+    ['invalid UTF-8', 'file:///tmp/%C3%28.txt'],
+    ['a malformed URI after a valid path', '/tmp/valid.txt\nfile:///tmp/100%notes.txt'],
+  ])('rejects the whole input with %s', (_reason, input) => {
+    expect(pathsFromText(input)).toBeNull();
+  });
+
+  it('preserves literal percent signs in plain paths', () => {
+    expect(pathsFromText('/tmp/100%notes.txt\n~/My%20Notes.txt')).toEqual([
+      '/tmp/100%notes.txt',
+      '~/My%20Notes.txt',
+    ]);
+  });
+
   it('refuses prose that merely contains a path, relative paths and empty text', () => {
     expect(pathsFromText('look at /home/z/a.ts please')).toBeNull();
     expect(pathsFromText('src/a.ts')).toBeNull();
