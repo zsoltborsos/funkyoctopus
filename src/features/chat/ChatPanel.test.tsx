@@ -1557,7 +1557,7 @@ describe('ChatPanel composer while a turn streams', () => {
 });
 
 describe('ChatPanel composer attachments', () => {
-  const composer = () => screen.getByRole('textbox', { name: 'Message' });
+  const composer = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' });
   const PNG_BYTES = new Uint8Array([137, 80, 78, 71]);
   const PNG_B64 = btoa(String.fromCharCode(...PNG_BYTES));
   const png = (name = 'shot.png') => new File([PNG_BYTES], name, { type: 'image/png' });
@@ -1657,7 +1657,7 @@ describe('ChatPanel composer attachments', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('a queued message keeps its image, and STOP returns the image to the composer', async () => {
+  it.each(['Escape', 'ArrowDown'])('keeps queued text and its image after STOP during recall and %s', async (key) => {
     const user = userEvent.setup();
     const { sink } = renderChat('pong', [], false, { hang: true });
 
@@ -1670,13 +1670,25 @@ describe('ChatPanel composer attachments', () => {
     expect(screen.getByRole('list', { name: 'Queued messages' })).toHaveTextContent('second, with a picture');
     expect(screen.queryByRole('list', { name: 'Attachments' })).not.toBeInTheDocument();
 
+    const box = composer();
+    await user.type(box, 'old draft');
+    await user.keyboard('{ArrowUp}');
+    expect(box).toHaveValue('second, with a picture');
+
     await user.click(screen.getByRole('button', { name: 'STOP' }));
-    expect(sink.sends).toEqual(['first']);
-    expect(composer()).toHaveValue('second, with a picture');
+    expect(screen.queryByRole('list', { name: 'Queued messages' })).not.toBeInTheDocument();
+    expect(box).toHaveValue('second, with a picture\n\nsecond, with a picture');
+    await user.click(box);
+    box.setSelectionRange(box.value.length, box.value.length);
+    await user.keyboard(`{${key}}`);
+
+    expect(box).toHaveValue('second, with a picture\n\nsecond, with a picture');
     expect(screen.getByRole('img', { name: 'image 1' })).toHaveAttribute(
       'src',
       `data:image/png;base64,${PNG_B64}`,
     );
+    expect(sink.sends).toEqual(['first']);
+    expect(sink.images).toEqual([[]]);
   });
 });
 

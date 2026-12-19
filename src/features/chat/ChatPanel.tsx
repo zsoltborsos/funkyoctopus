@@ -301,6 +301,7 @@ export function ChatPanel() {
   const restoreToComposer = (messages: QueuedMessage[]): void => {
     if (messages.length === 0) return;
     const texts = messages.map((m) => m.text);
+    inputHistory.noteEdit();
     // A blank line between entries keeps separate messages reading as separate.
     setChatDraft([...texts, chatDraft].filter((t) => t.trim()).join('\n\n'));
     const images = messages.flatMap((m) => m.images ?? []);
