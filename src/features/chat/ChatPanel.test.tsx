@@ -300,6 +300,8 @@ describe('ChatPanel', () => {
     expect(box).toHaveValue('');
 
     await user.type(box, 'half a');
+    expect(fireEvent.keyDown(box, { key: 'ArrowUp', isComposing: true })).toBe(true);
+    expect(box).toHaveValue('half a');
     await user.keyboard('{ArrowUp}');
     expect(box).toHaveValue('second');
     expect(box.selectionStart).toBe('second'.length);
@@ -1403,11 +1405,23 @@ describe('ChatPanel composer while a turn streams', () => {
     const user = userEvent.setup();
     const { sink } = renderChat('pong', [], false, { hang: true });
 
-    await user.type(composer(), 'first');
+    const box = composer();
+    await user.type(box, 'first');
+    expect(fireEvent.keyDown(box, { key: 'Enter', isComposing: true })).toBe(true);
+    expect(box).toHaveValue('first');
+    expect(sink.sends).toEqual([]);
+    expect(screen.queryByRole('list', { name: 'Queued messages' })).not.toBeInTheDocument();
+
     await user.keyboard('{Enter}');
+    expect(sink.sends).toEqual(['first']);
     expect(screen.getByRole('button', { name: 'STOP' })).toBeInTheDocument();
 
-    await user.type(composer(), 'second');
+    await user.type(box, 'second');
+    expect(fireEvent.keyDown(box, { key: 'Enter', isComposing: true })).toBe(true);
+    expect(box).toHaveValue('second');
+    expect(sink.sends).toEqual(['first']);
+    expect(screen.queryByRole('list', { name: 'Queued messages' })).not.toBeInTheDocument();
+
     await user.keyboard('{Enter}');
 
     // Not dropped, not sent yet: held in a visible queue, composer free again.
@@ -1717,6 +1731,11 @@ describe('ChatPanel slash palette (T2.4b)', () => {
     const { sink } = renderChat('pong', [], false, { commands: PI_COMMANDS });
     await user.type(composerBox(), '/comp');
     await screen.findByRole('listbox', { name: 'Commands' });
+    expect(fireEvent.keyDown(composerBox(), { key: 'Enter', isComposing: true })).toBe(true);
+    expect(composerBox()).toHaveValue('/comp');
+    expect(screen.getByRole('listbox', { name: 'Commands' })).toBeInTheDocument();
+    expect(sink.compacts).toEqual([]);
+
     await user.keyboard('{Enter}');
     expect(sink.compacts).toEqual([undefined]);
     expect(composerBox()).toHaveValue('');

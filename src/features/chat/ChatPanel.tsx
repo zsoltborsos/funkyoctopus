@@ -452,6 +452,7 @@ export function ChatPanel() {
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>): void => {
+    if (e.nativeEvent.isComposing) return;
     if (paletteKey(e)) return;
     if (inputHistory.handleKeyDown(e)) {
       setPaletteArmed(false);
