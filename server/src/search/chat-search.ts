@@ -97,15 +97,25 @@ function claudeText(messages: readonly unknown[]): string {
 
 /**
  * About {@link SNIPPET_LENGTH} characters of `text` from just before the first occurrence
- * of `word` (the start of the text when it does not occur there), whitespace
- * collapsed, with an ellipsis at each end that was cut.
+ * of the longest matching query word (`words` is longest first), or from the start
+ * if none match. Whitespace is collapsed, with an ellipsis at each end that was cut.
  */
-function snippetOf(text: string, word: string): string {
-  const pattern = word ? new RegExp(word.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'iu') : null;
-  const at = pattern?.exec(text)?.index ?? 0;
+function snippetOf(text: string, words: readonly string[]): string {
+  let at = 0;
+  let pattern: RegExp | null = null;
+  let wordLength = words[0]?.length ?? 0;
+  for (const word of words) {
+    const candidate = new RegExp(word.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'iu');
+    const match = candidate.exec(text);
+    if (!match) continue;
+    at = match.index;
+    pattern = candidate;
+    wordLength = word.length;
+    break;
+  }
   // Collapse only a window of the raw text, never a whole transcript.
   const from = Math.max(0, at - SNIPPET_LENGTH);
-  const to = Math.min(text.length, at + word.length + SNIPPET_LENGTH);
+  const to = Math.min(text.length, at + wordLength + SNIPPET_LENGTH);
   const excerpt = text.slice(from, to).replace(/\s+/gu, ' ');
   const matchAt = pattern?.exec(excerpt)?.index ?? 0;
   const start = Math.max(0, Math.min(matchAt - SNIPPET_LEAD, excerpt.length - SNIPPET_LENGTH));
@@ -141,14 +151,14 @@ export class ChatSearch {
     const matches = entries
       .filter((entry) => words.every((word) => entry.lower.includes(word)))
       .sort((a, b) => b.row.modified.localeCompare(a.row.modified));
-    const longest = words.reduce((best, word) => (word.length > best.length ? word : best), '');
+    const longestFirst = words.toSorted((a, b) => b.length - a.length);
     const page = matches.slice(0, Math.min(limit, MAX_LIMIT));
     // The folders only the returned rows need are checked, the way global history checks its rows.
     const index = page.some((entry) => entry.row.engine === 'pi') ? await this.deps.projectPaths() : [];
     const hits: ChatSearchHit[] = await Promise.all(
       page.map(async (entry) => ({
         ...(entry.row.engine === 'pi' ? await remapGlobalRow(entry.row, index) : entry.row),
-        snippet: snippetOf(entry.text, longest),
+        snippet: snippetOf(entry.text, longestFirst),
       })),
     );
     return { hits, total: matches.length, searched: entries.length };

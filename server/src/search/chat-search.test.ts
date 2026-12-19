@@ -281,6 +281,14 @@ describe('snippets', () => {
     expect(snippet.startsWith('…')).toBe(true);
   });
 
+  it('shows the longest transcript match when the longest query word only matches the title', async () => {
+    const text = `the opening ${'filler '.repeat(60)}CACHE entry matters${' tail'.repeat(60)}`;
+
+    const snippet = await snippetFor(text, 'the interoperability cache', 'Interoperability notes');
+
+    expect(snippet).toContain('CACHE entry matters');
+  });
+
   it('shows the start of the chat when only its name matched', async () => {
     expect(await snippetFor('how do I cache things?', 'quarterly', 'Quarterly planning')).toBe('how do I cache things?');
   });
