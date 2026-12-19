@@ -267,10 +267,12 @@ export class TransportClient {
       pending.reject(error);
     }
     this.pending.clear();
-    for (const stream of this.streams.values()) {
+    // An onEnd handler can register a new stream for reconnect.
+    const streams = [...this.streams.values()];
+    this.streams.clear();
+    for (const stream of streams) {
       stream.handlers.onEnd({ message: error.message });
     }
-    this.streams.clear();
   }
 
   private setState(state: ConnectionState): void {

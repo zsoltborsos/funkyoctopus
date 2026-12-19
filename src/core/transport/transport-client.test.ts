@@ -254,6 +254,85 @@ describe('TransportClient queued stream cancellation', () => {
   });
 });
 
+describe('TransportClient reconnect follow-up streams', () => {
+  function reconnectFollowUpFixture() {
+    const firstSocket = new FakeSocket();
+    const nextSocket = new FakeSocket();
+    nextSocket.readyState = 0;
+    const createSocket = vi.fn<() => FakeSocket>().mockReturnValueOnce(firstSocket).mockReturnValue(nextSocket);
+    const client = new TransportClient('ws://test', createSocket);
+    const onOriginalEnd = vi.fn();
+    const followUp = { onChunk: vi.fn(), onEnd: vi.fn() };
+    let cancelFollowUp: () => void = () => {
+      throw new Error('Follow-up stream has not started');
+    };
+
+    client.connect();
+    firstSocket.onopen?.();
+    client.stream('chat.send', { chatId: 'main', text: 'first' }, {
+      onChunk: vi.fn(),
+      onEnd(error) {
+        onOriginalEnd(error);
+        cancelFollowUp = client.stream('chat.send', { chatId: 'main', text: 'follow-up' }, followUp);
+      },
+    });
+
+    return { client, firstSocket, nextSocket, onOriginalEnd, followUp, cancelFollowUp: () => cancelFollowUp() };
+  }
+
+  it('sends a follow-up opened during disconnect once on reconnect and delivers its reply', () => {
+    vi.useFakeTimers();
+    const { client, firstSocket, nextSocket, onOriginalEnd, followUp } = reconnectFollowUpFixture();
+    try {
+      firstSocket.close();
+      expect(onOriginalEnd.mock.calls).toEqual([[{ message: 'Transport disconnected' }]]);
+      expect(followUp.onEnd).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(1_000);
+      expect(client.getState()).toBe('connecting');
+      expect(nextSocket.sent).toHaveLength(0);
+      nextSocket.readyState = 1;
+      nextSocket.onopen?.();
+
+      expect(nextSocket.sent).toHaveLength(1);
+      expect(nextSocket.lastSent()).toEqual({
+        kind: 'request', id: '2', method: 'chat.send', params: { chatId: 'main', text: 'follow-up' },
+      });
+      const chunks: ChatChunk[] = [{ kind: 'text', delta: 'Hello' }, { kind: 'text', delta: ' again' }];
+      for (const chunk of chunks) nextSocket.emit({ kind: 'stream', id: '2', chunk });
+      nextSocket.emit({ kind: 'stream-end', id: '2' });
+
+      expect(followUp.onChunk.mock.calls).toEqual(chunks.map((chunk) => [chunk]));
+      expect(followUp.onEnd.mock.calls).toEqual([[undefined]]);
+    } finally {
+      client.disconnect();
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops a follow-up cancelled while waiting to reconnect', () => {
+    vi.useFakeTimers();
+    const { client, firstSocket, nextSocket, onOriginalEnd, followUp, cancelFollowUp } = reconnectFollowUpFixture();
+    try {
+      firstSocket.close();
+      expect(onOriginalEnd.mock.calls).toEqual([[{ message: 'Transport disconnected' }]]);
+      cancelFollowUp();
+
+      vi.advanceTimersByTime(1_000);
+      nextSocket.readyState = 1;
+      nextSocket.onopen?.();
+
+      expect(client.getState()).toBe('open');
+      expect(nextSocket.sent).toHaveLength(0);
+      expect(followUp.onChunk).not.toHaveBeenCalled();
+      expect(followUp.onEnd).not.toHaveBeenCalled();
+    } finally {
+      client.disconnect();
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('sidecarUrl', () => {
   it('lets VITE_SIDECAR_URL win in development and production', () => {
     expect(
