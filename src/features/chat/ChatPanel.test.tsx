@@ -337,6 +337,27 @@ describe('ChatPanel', () => {
     expect(box).toHaveValue('line one\nline two');
   });
 
+  it.each(['Escape', 'ArrowDown'])('keeps text dropped during recall after %s', async (key) => {
+    const user = userEvent.setup();
+    const { sink } = renderChat('pong');
+    const box = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' });
+
+    await user.type(box, 'sent{Enter}');
+    await user.type(box, 'old draft');
+    await user.keyboard('{ArrowUp}');
+    expect(box).toHaveValue('sent');
+
+    fireEvent.drop(box.closest('form')!, {
+      dataTransfer: { files: [], getData: (type: string) => type === 'text/plain' ? 'dropped text' : '' },
+    });
+    expect(box).toHaveValue('sent\ndropped text');
+    box.setSelectionRange(box.value.length, box.value.length);
+    await user.keyboard(`{${key}}`);
+
+    expect(box).toHaveValue('sent\ndropped text');
+    expect(sink.sends).toEqual(['sent']);
+  });
+
   it('clears the transcript when a new chat is started', async () => {
     const user = userEvent.setup();
     renderChat('pong');

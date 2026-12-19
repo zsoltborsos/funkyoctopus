@@ -376,6 +376,7 @@ export function ChatPanel() {
     if (paths) {
       attachPaths(paths);
     } else if (dropped.trim()) {
+      inputHistory.noteEdit();
       setChatDraft([chatDraft, dropped].filter((t) => t.trim()).join('\n'));
     }
   };
