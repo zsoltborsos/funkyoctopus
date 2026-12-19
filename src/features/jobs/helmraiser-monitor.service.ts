@@ -26,6 +26,7 @@ export class HelmraiserMonitor {
   private readonly listeners = new Set<() => void>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private refreshing: Promise<void> | null = null;
+  private queuedRefresh: Promise<void> | null = null;
 
   constructor(private readonly workflow: WorkflowClient, private readonly pollMs = POLL_MS) {}
 
@@ -44,15 +45,34 @@ export class HelmraiserMonitor {
   };
 
   refresh(): Promise<void> {
-    if (this.refreshing) return this.refreshing;
-    // Keep the last error on screen until this load answers, so a background
-    // poll does not blink the unavailable line off and on every interval.
-    this.set({ ...this.snapshot, loading: true });
-    this.refreshing = this.load().finally(() => { this.refreshing = null; });
-    return this.refreshing;
+    if (!this.refreshing) return this.startRefresh();
+    if (!this.queuedRefresh) {
+      // The active read may predate a change. Share one read started after it.
+      const startFollowUp = () => {
+        this.queuedRefresh = null;
+        return this.startRefresh();
+      };
+      this.queuedRefresh = this.refreshing.then(startFollowUp, startFollowUp);
+    }
+    return this.queuedRefresh;
+  }
+
+  private startRefresh(): Promise<void> {
+    let resolve!: (read: Promise<void>) => void;
+    const refreshing = new Promise<void>((done) => { resolve = done; }).finally(() => {
+      // Keep the slot occupied until the reserved follow-up takes over.
+      if (!this.queuedRefresh) this.refreshing = null;
+    });
+    // A subscriber notified by load() can request another refresh synchronously.
+    this.refreshing = refreshing;
+    resolve(this.load());
+    return refreshing;
   }
 
   private async load(): Promise<void> {
+    // Keep the last error on screen until this load answers, so a background
+    // poll does not blink the unavailable line off and on every interval.
+    this.set({ ...this.snapshot, loading: true });
     try {
       const status = await this.workflow.status();
       this.set({ status, loading: false, error: null, unavailable: false });

@@ -3,6 +3,17 @@ import type { WorkflowClient } from './workflow.client.ts';
 import { WireCallError } from '@shared/transport/errors.ts';
 import { HelmraiserMonitor } from './helmraiser-monitor.service.ts';
 import { makeHelmraiserStatus } from './__fixtures__/helmraiser-status.ts';
+import type { HelmraiserStatus } from '@shared/transport/protocol.ts';
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((onResolve, onReject) => {
+    resolve = onResolve;
+    reject = onReject;
+  });
+  return { promise, resolve, reject };
+}
 
 afterEach(() => {
   vi.useRealTimers();
@@ -46,6 +57,74 @@ describe('HelmraiserMonitor', () => {
     unsubscribe2();
     await vi.advanceTimersByTimeAsync(20000);
     expect(status).toHaveBeenCalledTimes(3);
+  });
+
+  it('serializes status reads and shares one follow-up per in-flight read', async () => {
+    vi.useFakeTimers();
+    const first = deferred<HelmraiserStatus>();
+    const second = deferred<HelmraiserStatus>();
+    const third = deferred<HelmraiserStatus>();
+    const status = vi.fn()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+      .mockReturnValueOnce(third.promise);
+    const monitor = new HelmraiserMonitor({ status } as unknown as WorkflowClient);
+    const pollDone = vi.fn();
+    const actionDone = vi.fn();
+    const otherActionDone = vi.fn();
+    const laterActionDone = vi.fn();
+
+    void monitor.refresh().then(pollDone);
+    expect(status).toHaveBeenCalledOnce();
+    void monitor.refresh().then(actionDone);
+    void monitor.refresh().then(otherActionDone);
+    expect(status).toHaveBeenCalledOnce();
+
+    first.resolve(makeHelmraiserStatus());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(pollDone).toHaveBeenCalledOnce();
+    expect(status).toHaveBeenCalledTimes(2);
+    expect(actionDone).not.toHaveBeenCalled();
+    expect(otherActionDone).not.toHaveBeenCalled();
+
+    const laterAction = monitor.refresh().then(laterActionDone);
+    expect(status).toHaveBeenCalledTimes(2);
+    const paused = { ...makeHelmraiserStatus(), paused: { reason: 'owner pause', until: null } };
+    second.resolve(paused);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(actionDone).toHaveBeenCalledOnce();
+    expect(otherActionDone).toHaveBeenCalledOnce();
+    expect(monitor.getSnapshot().status).toBe(paused);
+    expect(status).toHaveBeenCalledTimes(3);
+    expect(laterActionDone).not.toHaveBeenCalled();
+
+    const resumed = makeHelmraiserStatus();
+    third.resolve(resumed);
+    await laterAction;
+    expect(monitor.getSnapshot().status).toBe(resumed);
+    expect(status).toHaveBeenCalledTimes(3);
+  });
+
+  it('starts the queued follow-up after a failed status read', async () => {
+    vi.useFakeTimers();
+    const first = deferred<HelmraiserStatus>();
+    const second = deferred<HelmraiserStatus>();
+    const status = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const monitor = new HelmraiserMonitor({ status } as unknown as WorkflowClient);
+    const refreshDone = vi.fn();
+
+    void monitor.refresh();
+    const refresh = monitor.refresh().then(refreshDone);
+    first.reject(new WireCallError('no cli', 'helmraiser_unavailable'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(status).toHaveBeenCalledTimes(2);
+    expect(refreshDone).not.toHaveBeenCalled();
+    expect(monitor.getSnapshot()).toMatchObject({ loading: true, unavailable: true, error: expect.any(String) });
+
+    const fixture = makeHelmraiserStatus();
+    second.resolve(fixture);
+    await refresh;
+    expect(monitor.getSnapshot()).toEqual({ status: fixture, loading: false, unavailable: false, error: null });
   });
 
   it('keeps the unavailable line on screen while a background poll is loading', async () => {
