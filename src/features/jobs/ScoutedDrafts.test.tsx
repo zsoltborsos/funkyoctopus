@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { useEffect } from 'react';
 import { describe, expect, it, vi, type Mock } from 'vitest';
-import type { HelmraiserScoutedDraft } from '@shared/transport/protocol.ts';
+import type { HelmraiserScoutedDraft, HelmraiserStatus } from '@shared/transport/protocol.ts';
 import { CHAT_NOT_FOUND, UNAVAILABLE_CODES, WireCallError } from '@shared/transport/errors.ts';
 import { START_COMMANDS } from '@core/transport/humane-error.ts';
 import { Container } from '@core/container/container.ts';
@@ -78,15 +78,17 @@ function setup(options: {
   container.registerInstance(CHAT_SESSION, session as never);
   const status = makeHelmraiserStatus();
   const probe = <ShellProbe {...(options.seedDraft !== undefined ? { seed: options.seedDraft } : {})} />;
-  const rendered = render(
+  const tree = (refreshToken: HelmraiserStatus) => (
     <ContainerProvider container={container}>
       <ShellProvider>
-        <ScoutedDrafts {...(options.mode ? { mode: options.mode } : {})} refreshToken={status} onQueueSuccess={onQueueSuccess} />
+        <ScoutedDrafts {...(options.mode ? { mode: options.mode } : {})} refreshToken={refreshToken} onQueueSuccess={onQueueSuccess} />
         {probe}
         <HandOffSink />
       </ShellProvider>
-    </ContainerProvider>,
+    </ContainerProvider>
   );
+  const rendered = render(tree(status));
+  const refresh = () => rendered.rerender(tree(makeHelmraiserStatus()));
   const remount = () => render(
     <ContainerProvider container={container}>
       <ShellProvider>
@@ -96,7 +98,7 @@ function setup(options: {
       </ShellProvider>
     </ContainerProvider>,
   );
-  return { ...rendered, remount, session, container, status, drafts, queue, dropDraft, currentChat, create, tabs, onQueueSuccess, handOff };
+  return { ...rendered, refresh, remount, session, container, status, drafts, queue, dropDraft, currentChat, create, tabs, onQueueSuccess, handOff };
 }
 
 const row = (title: string): HTMLElement => screen.getByRole('article', { name: `Scouted draft: ${title}` });
@@ -268,16 +270,13 @@ describe('ScoutedDrafts', () => {
 
   it('keeps the closed-chat notice through the queue success refresh but clears it on a later refresh', async () => {
     const user = userEvent.setup();
-    const { rerender, container, onQueueSuccess, drafts, queue } = setup({
+    const drafts = vi.fn()
+      .mockResolvedValueOnce(draftsFixture())
+      .mockResolvedValue(draftsFixture().slice(1));
+    const { refresh, onQueueSuccess, queue } = setup({
+      drafts,
       currentChat: vi.fn().mockRejectedValue(new WireCallError('no chat x', CHAT_NOT_FOUND)),
     });
-    const refresh = () => rerender(
-      <ContainerProvider container={container}>
-        <ShellProvider>
-          <ScoutedDrafts refreshToken={makeHelmraiserStatus()} onQueueSuccess={onQueueSuccess} />
-        </ShellProvider>
-      </ContainerProvider>,
-    );
     // Like jobs.refresh: publish a new status before the success callback resolves.
     onQueueSuccess.mockImplementationOnce(() => {
       refresh();
@@ -292,9 +291,11 @@ describe('ScoutedDrafts', () => {
     expect(screen.queryByRole('article', { name: /Cache expensive/ })).not.toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent(QUEUED_WITHOUT_ORIGIN);
 
-    refresh();
+    await act(async () => { refresh(); await Promise.resolve(); });
     await waitFor(() => expect(drafts).toHaveBeenCalledTimes(3));
     expect(screen.queryByText(QUEUED_WITHOUT_ORIGIN)).not.toBeInTheDocument();
+    expect(screen.queryByRole('article', { name: /Cache expensive/ })).not.toBeInTheDocument();
+    expect(row('Repair flaky probe')).toBeInTheDocument();
   });
 
   it('clears the closed-chat notice on a status refresh', async () => {
@@ -374,10 +375,51 @@ describe('ScoutedDrafts', () => {
     expect(onQueueSuccess).toHaveBeenCalledOnce();
   });
 
+  it('ignores a stale pre-queue list but restores the draft with working actions when it returns', async () => {
+    const user = userEvent.setup();
+    let release: (rows: HelmraiserScoutedDraft[]) => void = () => undefined;
+    const drafts = vi.fn()
+      .mockResolvedValueOnce(draftsFixture())
+      .mockImplementationOnce(() => new Promise<HelmraiserScoutedDraft[]>((resolve) => { release = resolve; }))
+      .mockResolvedValueOnce(draftsFixture());
+    const { refresh, queue, onQueueSuccess } = setup({ drafts });
+    const draftRow = await screen.findByRole('article', { name: /Cache expensive/ });
+    refresh();
+    expect(drafts).toHaveBeenCalledTimes(2);
+    await user.click(within(draftRow).getByRole('button', { name: 'QUEUE' }));
+    await user.click(within(draftRow).getByRole('button', { name: 'CONFIRM QUEUE' }));
+    await waitFor(() => expect(screen.queryByRole('article', { name: /Cache expensive/ })).not.toBeInTheDocument());
+    expect(row('Repair flaky probe')).toBeInTheDocument();
+    expect(onQueueSuccess).toHaveBeenCalledOnce();
+    expect(queue).toHaveBeenCalledExactlyOnceWith(PATH_A, 'fo:/sessions/current.jsonl');
+
+    await act(async () => { release(draftsFixture()); await Promise.resolve(); });
+    expect(screen.queryByRole('article', { name: /Cache expensive/ })).not.toBeInTheDocument();
+    expect(row('Repair flaky probe')).toBeInTheDocument();
+
+    // After REMOVE, Helmraiser lists the same task file as a draft again.
+    refresh();
+    const returned = within(await screen.findByRole('article', { name: /Cache expensive/ }));
+    for (const name of ['QUEUE', 'DISCUSS', 'DROP']) {
+      expect(returned.getByRole('button', { name })).toBeEnabled();
+    }
+    await user.click(returned.getByRole('button', { name: 'QUEUE' }));
+    expect(queue).toHaveBeenCalledOnce();
+    await user.click(returned.getByRole('button', { name: 'CONFIRM QUEUE' }));
+    await waitFor(() => expect(queue).toHaveBeenCalledTimes(2));
+    expect(queue).toHaveBeenNthCalledWith(2, PATH_A, 'fo:/sessions/current.jsonl');
+  });
+
   it('requires a nonblank Drop reason, trims it, and removes only success', async () => {
     const user = userEvent.setup();
-    const { dropDraft } = setup();
+    let release: (rows: HelmraiserScoutedDraft[]) => void = () => undefined;
+    const drafts = vi.fn()
+      .mockResolvedValueOnce(draftsFixture())
+      .mockImplementationOnce(() => new Promise<HelmraiserScoutedDraft[]>((resolve) => { release = resolve; }));
+    const { refresh, dropDraft } = setup({ drafts });
     const draftRow = await screen.findByRole('article', { name: /Cache expensive/ });
+    refresh();
+    expect(drafts).toHaveBeenCalledTimes(2);
     await user.click(within(draftRow).getByRole('button', { name: 'DROP' }));
     await user.click(classRadio(draftRow, 'duplicate'));
     const confirm = within(draftRow).getByRole('button', { name: 'CONFIRM DROP' });
@@ -387,6 +429,10 @@ describe('ScoutedDrafts', () => {
     await user.type(within(draftRow).getByLabelText('Drop reason'), 'duplicate idea  ');
     await user.click(confirm);
     await waitFor(() => expect(dropDraft).toHaveBeenCalledWith('alpha:cache', 'duplicate idea', 'duplicate'));
+    expect(screen.queryByRole('article', { name: /Cache expensive/ })).not.toBeInTheDocument();
+    expect(row('Repair flaky probe')).toBeInTheDocument();
+
+    await act(async () => { release(draftsFixture()); await Promise.resolve(); });
     expect(screen.queryByRole('article', { name: /Cache expensive/ })).not.toBeInTheDocument();
     expect(row('Repair flaky probe')).toBeInTheDocument();
   });

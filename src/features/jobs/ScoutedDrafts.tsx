@@ -61,7 +61,7 @@ export function ScoutedDrafts({
   const [queueNotice, setQueueNotice] = useState<string | null>(null);
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const request = useRef(0);
-  const removed = useRef(new Set<string>());
+  const dropped = useRef(new Set<string>());
   // Rows whose discussion the service accepted: a same-batch duplicate click
   // must not clear the accepted one's pending state when it is refused.
   const discussing = useRef(new Set<string>());
@@ -79,7 +79,7 @@ export function ScoutedDrafts({
     void (mode === 'unqueued' ? workflow.allDrafts() : workflow.drafts()).then(
       (next) => {
         if (sequence !== request.current) return;
-        setDrafts(next.filter((draft) => (mode !== 'unqueued' || (draft.kind === 'manual' && draft.age > 600)) && !removed.current.has(draftKey(draft))));
+        setDrafts(next.filter((draft) => (mode !== 'unqueued' || (draft.kind === 'manual' && draft.age > 600)) && !dropped.current.has(draftKey(draft))));
       },
       (error: unknown) => {
         if (sequence !== request.current) return;
@@ -96,9 +96,7 @@ export function ScoutedDrafts({
     setRows((current) => ({ ...current, [key]: { ...(current[key] ?? idleRow()), ...patch } }));
   };
 
-  const remove = (draft: HelmraiserScoutedDraft): void => {
-    const key = draftKey(draft);
-    removed.current.add(key);
+  const hideDraft = (key: string): void => {
     setDrafts((current) => current?.filter((row) => draftKey(row) !== key) ?? current);
   };
 
@@ -109,7 +107,14 @@ export function ScoutedDrafts({
     patchRow(key, { pending: true, error: null });
     try {
       const { closedChat } = await queueWithOrigin(workflow, orchestrator, draft.path);
-      remove(draft);
+      // A list already in flight may still include this draft; trust the next refresh.
+      request.current += 1;
+      hideDraft(key);
+      setRows((current) => {
+        const next = { ...current };
+        delete next[key];
+        return next;
+      });
       await onQueueSuccess();
       // The queue's own status refresh must not clear its success notice.
       setQueueNotice(closedChat ? QUEUED_WITHOUT_ORIGIN : null);
@@ -126,7 +131,8 @@ export function ScoutedDrafts({
     patchRow(key, { pending: true, error: null });
     try {
       await workflow.dropDraft(taskId, trimmed, dropClass);
-      remove(draft);
+      dropped.current.add(key);
+      hideDraft(key);
     } catch (error) {
       patchRow(key, { pending: false, error: errorText(error) });
     }
