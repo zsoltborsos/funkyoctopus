@@ -1715,6 +1715,10 @@ describe('ChatPanel slash palette (T2.4b)', () => {
       { name: 'skill:tdd', description: 'Test first', source: 'skill', kind: 'text' },
     ],
   };
+  const NEW_FOLDER_COMMANDS: ChatCommandsResult = {
+    state: 'live',
+    commands: [{ name: 'skill:folder-guide', description: 'Guide for this folder', source: 'skill', kind: 'text' }],
+  };
   const options = (): string[] =>
     screen.queryAllByRole('option').map((option) => option.textContent ?? '');
   const selected = (): string | null =>
@@ -1769,6 +1773,82 @@ describe('ChatPanel slash palette (T2.4b)', () => {
       return refresh.promise;
     });
     expect(options()).toEqual(['/skill:updatedUpdated skillskill']);
+  });
+
+  it('hides the old folder’s commands until the move and the new lookup finish', async () => {
+    const user = userEvent.setup();
+    const move = deferred<ChatTimelineItem[]>();
+    const lookup = deferred<ChatCommandsResult>();
+    const { sink, identity } = renderChat('pong', [], false, {
+      chatId: 'pending-folder-switch',
+      folder: '/work/old',
+      setRoot: () => move.promise,
+      commands: vi.fn<() => Promise<ChatCommandsResult>>()
+        .mockResolvedValueOnce(PI_COMMANDS)
+        .mockReturnValue(lookup.promise),
+    });
+    await user.type(composerBox(), '/');
+    expect(await screen.findByRole('option', { name: /\/skill:tdd/u })).toBeInTheDocument();
+
+    let pick: Promise<void> = Promise.resolve();
+    act(() => { pick = identity.pick('/work/new'); });
+    expect(options()).toEqual([]);
+    expect(sink.commandsAsked).toBe(1);
+
+    await user.clear(composerBox());
+    await user.type(composerBox(), '/');
+    expect(options()).toEqual([]);
+    expect(sink.commandsAsked).toBe(1);
+
+    await act(() => {
+      move.resolve([]);
+      return pick;
+    });
+    expect(sink.commandsAsked).toBe(2);
+    expect(options()).toEqual([]);
+
+    await act(() => {
+      lookup.resolve(NEW_FOLDER_COMMANDS);
+      return lookup.promise;
+    });
+    expect(options()).toEqual(['/skill:folder-guideGuide for this folderskill']);
+    expect(sink.sends).toEqual([]);
+  });
+
+  it('ignores a late old-folder reply, including when the panel remounts', async () => {
+    const user = userEvent.setup();
+    const oldLookup = deferred<ChatCommandsResult>();
+    const newLookup = deferred<ChatCommandsResult>();
+    const remountLookup = deferred<ChatCommandsResult>();
+    const { sink, identity, unmount, remount } = renderChat('pong', [], false, {
+      chatId: 'late-folder-commands',
+      folder: '/work/old',
+      commands: vi.fn<() => Promise<ChatCommandsResult>>()
+        .mockReturnValueOnce(oldLookup.promise)
+        .mockReturnValueOnce(newLookup.promise)
+        .mockReturnValue(remountLookup.promise),
+    });
+    await user.type(composerBox(), '/');
+    expect(sink.commandsAsked).toBe(1);
+    await act(() => identity.pick('/work/new'));
+    expect(sink.commandsAsked).toBe(2);
+
+    await act(() => {
+      newLookup.resolve(NEW_FOLDER_COMMANDS);
+      return newLookup.promise;
+    });
+    expect(options()).toEqual(['/skill:folder-guideGuide for this folderskill']);
+    await act(() => {
+      oldLookup.resolve(PI_COMMANDS);
+      return oldLookup.promise;
+    });
+    expect(options()).toEqual(['/skill:folder-guideGuide for this folderskill']);
+
+    unmount();
+    remount();
+    await user.type(composerBox(), '/');
+    expect(sink.commandsAsked).toBe(3);
+    expect(options()).toEqual(['/skill:folder-guideGuide for this folderskill']);
   });
 
   it('opens on a leading / with the tab’s commands — name, hint, description, source — and filters by what follows', async () => {
