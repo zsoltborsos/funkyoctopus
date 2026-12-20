@@ -60,8 +60,11 @@ interface ChatSink {
   renames: string[];
 }
 
-/** Stored history the fake sidecar serves to `chat.list` / `chat.open`. */
+/** Fixtures for the fake sidecar's chat methods. */
 interface ChatHistory {
+  chatId?: string;
+  folder?: string | null;
+  setRoot?: (path: string | null) => Promise<ChatTimelineItem[]>;
   sessions?: ChatSessionInfo[];
   transcripts?: Record<string, ChatTimelineItem[]>;
   /** When set, `send` holds the stream open instead of completing the turn. */
@@ -71,7 +74,7 @@ interface ChatHistory {
   /** When set, `openChat` rejects with this error instead of resolving. */
   openError?: string;
   /** What `chat.commands` answers; an empty live list by default. */
-  commands?: ChatCommandsResult;
+  commands?: ChatCommandsResult | (() => Promise<ChatCommandsResult>);
   /** When set, `chat.compact` rejects with this error. */
   compactError?: string;
 }
@@ -82,6 +85,8 @@ function capturingOrchestrator(
   history: ChatHistory = {},
 ): ChatOrchestrator {
   return {
+    chatId: history.chatId ?? 'main',
+    setRoot: (path: string | null) => history.setRoot?.(path) ?? Promise.resolve([]),
     resolveApproval(requestId: string, approved: boolean) {
       sink.approvals.push({ requestId, approved });
       return Promise.resolve(true);
@@ -108,7 +113,9 @@ function capturingOrchestrator(
     transcript: () => Promise.resolve(history.transcripts?.[sink.opened.at(-1) ?? ''] ?? []),
     commands: () => {
       sink.commandsAsked += 1;
-      return Promise.resolve(history.commands ?? { commands: [], state: 'live' });
+      return typeof history.commands === 'function'
+        ? history.commands()
+        : Promise.resolve(history.commands ?? { commands: [], state: 'live' });
     },
     compact(instructions?: string) {
       sink.compacts.push(instructions);
@@ -172,7 +179,8 @@ function renderChat(
     images: [],
   };
   const container = new Container();
-  container.registerInstance(CHAT_ORCHESTRATOR, capturingOrchestrator(reply, sink, history));
+  const orchestrator = capturingOrchestrator(reply, sink, history);
+  container.registerInstance(CHAT_ORCHESTRATOR, orchestrator);
   const preferences = new PreferencesService(new MemoryStorageAdapter());
   preferences.update({ toolStepsDefaultOpen });
   const attention = new ChatAttentionNotifications(preferences);
@@ -185,7 +193,12 @@ function renderChat(
   container.registerInstance(PROMPT_LIBRARY, new PromptLibraryService(new MemoryStorageAdapter()));
   container.registerInstance(INPUT_HISTORY, new InputHistoryService(new MemoryStorageAdapter()));
   container.registerInstance(TAB_MODEL, new TabModels(new MemoryStorageAdapter()).forTab('main', () => null));
-  const { identities, identity } = tabIdentityFor('main', { kind });
+  const session = container.resolve(CHAT_SESSION);
+  const { identities, identity } = tabIdentityFor(orchestrator.chatId, {
+    kind,
+    folder: history.folder ?? null,
+    move: (path) => session.setRoot(path),
+  });
   container.registerInstance(TAB_IDENTITY, identity);
   container.registerInstance(TAB_IDENTITIES, identities);
   // The window's tabs, as far as the Leeboard panel listens: no turn ends here unless a test says so.
@@ -222,7 +235,7 @@ function renderChat(
     </ContainerProvider>
   );
   const { unmount } = render(panel);
-  return { sink, unmount, remount: () => render(panel), session: container.resolve(CHAT_SESSION), preferences };
+  return { sink, unmount, remount: () => render(panel), session, preferences, identity };
 }
 
 describe('ChatPanel', () => {
@@ -1708,15 +1721,54 @@ describe('ChatPanel slash palette (T2.4b)', () => {
     screen.queryAllByRole('option').find((option) => option.getAttribute('aria-selected') === 'true')?.textContent ?? null;
   const composerBox = (): HTMLTextAreaElement => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' });
 
-  it('asks for the tab’s commands only once a / is typed (listing builds a pi session)', async () => {
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((done) => { resolve = done; });
+    return { promise, resolve };
+  }
+
+  it('asks for the tab’s commands only once a / is typed, even after picking a folder', async () => {
     const user = userEvent.setup();
-    const { sink } = renderChat('pong', [], false, { commands: PI_COMMANDS });
+    const { sink, identity } = renderChat('pong', [], false, { commands: PI_COMMANDS });
     await user.type(composerBox(), 'hello');
+    expect(sink.commandsAsked).toBe(0);
+    await act(() => identity.pick('/work/project'));
     expect(sink.commandsAsked).toBe(0);
     await user.clear(composerBox());
     await user.type(composerBox(), '/');
     expect(await screen.findByRole('listbox', { name: 'Commands' })).toBeInTheDocument();
     expect(sink.commandsAsked).toBe(1);
+  });
+
+  it('refreshes commands after a turn without hiding the current folder’s list', async () => {
+    const user = userEvent.setup();
+    const refresh = deferred<ChatCommandsResult>();
+    const { sink } = renderChat('pong', [], false, {
+      chatId: 'same-folder-refresh',
+      folder: '/work/project',
+      commands: vi.fn<() => Promise<ChatCommandsResult>>()
+        .mockResolvedValueOnce(PI_COMMANDS)
+        .mockReturnValue(refresh.promise),
+    });
+    await user.type(composerBox(), '/');
+    expect(await screen.findByRole('option', { name: /\/skill:tdd/u })).toBeInTheDocument();
+    expect(sink.commandsAsked).toBe(1);
+
+    await user.clear(composerBox());
+    await user.type(composerBox(), 'hello{Enter}');
+    expect(sink.sends).toEqual(['hello']);
+    expect(sink.commandsAsked).toBe(2);
+    await user.type(composerBox(), '/');
+    expect(screen.getByRole('option', { name: /\/skill:tdd/u })).toBeInTheDocument();
+
+    await act(() => {
+      refresh.resolve({
+        state: 'live',
+        commands: [{ name: 'skill:updated', description: 'Updated skill', source: 'skill', kind: 'text' }],
+      });
+      return refresh.promise;
+    });
+    expect(options()).toEqual(['/skill:updatedUpdated skillskill']);
   });
 
   it('opens on a leading / with the tab’s commands — name, hint, description, source — and filters by what follows', async () => {
