@@ -55,9 +55,11 @@ login, not for network exposure), runs on Linux, and is shared as-is.
   `~/.funkyoctopus/vault.json` (a JSON array of `{ "target", "action" }`
   with `action` either `"block"` or `"escalate"`). Tools run without approval
   prompts unless you add an `escalate` rule, which asks you in the chat.
-- **Update detection.** Status-bar chips tell you when the embedded pi SDK or
-  the Claude Agent SDK has drifted from its latest stable release. Detection
-  only reads; promoting a new version is an explicit terminal step
+- **Update detection.** Embedded pi update detection checks npm's stable
+  `latest`. The Claude SDK chip compares your installed Agent SDK `0.3.N`
+  with your installed Claude Code CLI `2.1.N` and reports when their patch
+  numbers differ; it does not check for the newest published Claude SDK.
+  Detection only reads; promoting a new version is an explicit terminal step
   (`npm run promote:pi`, `npm run promote:claude-sdk`).
 - **`fo` command-line client.** The same sidecar from a shell; see
   [The `fo` client](#the-fo-client).
