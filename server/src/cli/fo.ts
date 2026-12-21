@@ -820,9 +820,13 @@ Chat commands act on one chat slot (a tab): --chat <id>, main by default.
 
 Commands:
   health                     sidecar liveness: version, uptime, backend states
-  call <method> [params]     invoke any wire method; params is a JSON object
+  call <method> [params]     invoke a request/response wire method;
+                             params is a JSON object
   projects                   list the global root, known projects and folders
-  chats [--root <path>|--global]  list stored chats (global root when no flag)
+  chats [--root <path>|--global]
+                             list recent stored chats across folders for the
+                             selected slot's engine (no flag or --global);
+                             --root <path> limits the listing to a folder
   chats --live               list the open chat slots: engine, state, session
   chat current               show the session a chat is on
   chat new                   start a new conversation in a chat
@@ -840,7 +844,7 @@ Commands:
 Options:
   --chat <id>         the chat slot to act on (default main)
   --json              machine-readable output (NDJSON for send)
-  --timeout <seconds> call budget in seconds (default 30; streams never time out)
+  --timeout <seconds> call budget in seconds (default 30); not accepted by send
   --model <p/id>      per-message model for send
   --effort <level>    per-message thinking effort for send
   --thinking          include thinking deltas on stderr for send
