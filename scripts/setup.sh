@@ -132,9 +132,9 @@ else
   absent "pi provider sign-in (no $pi_dir/auth.json; pi chat tabs need a provider, see README)"
 fi
 if command -v pi >/dev/null 2>&1; then
-  found "pi CLI   (for /login and the daily 'pi update --all')"
+  found "pi CLI   (for /login; by default, after sidecar startup and every 24 hours, automatic upkeep runs 'pi update --extensions', then 'pi update --models'. It does not update the pi CLI itself.)"
 else
-  absent "pi CLI   (for /login and the daily 'pi update --all')"
+  absent "pi CLI   (for /login; by default, after sidecar startup and every 24 hours, automatic upkeep runs 'pi update --extensions', then 'pi update --models'. It does not update the pi CLI itself.)"
 fi
 if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
   found "systemd user instance (for 'npm run service:install')"
