@@ -276,6 +276,46 @@ describe('HelmraiserWatcher', () => {
     controller.abort();
   });
 
+  it('alerts when the same run reaches a different approval stage, even across read failures', async () => {
+    const reader = controllableReader();
+    const { onEvent, events } = callbackEvents();
+    const watcher = new HelmraiserWatcher(reader.read, onEvent);
+    const awaitingStatus = (pending: string) => status({
+      awaiting: [{ ...awaitingRow('run-1', 'test-task', 'Test task'), pending }],
+    });
+    const expected: HelmraiserEvent = {
+      kind: 'helmraiser-event',
+      event: 'awaiting',
+      runId: 'run-1',
+      task: 'test-task',
+      title: 'Test task',
+    };
+
+    watcher.start();
+    try {
+      reader.settleOnce(awaitingStatus('plan'));
+      await settle();
+      expect(events).toEqual([]);
+
+      for (const [pending, expectedEvents] of [
+        ['scope', [expected]],
+        ['scope', [expected]],
+        [null, [expected]],
+        ['scope', [expected]],
+        [null, [expected]],
+        ['merge', [expected, expected]],
+        ['merge', [expected, expected]],
+      ] as const) {
+        vi.advanceTimersByTime(30_000);
+        reader.settleOnce(pending === null ? Error('status unavailable') : awaitingStatus(pending));
+        await settle();
+        expect(events, `after ${pending ?? 'a failed read'}`).toEqual(expectedEvents);
+      }
+    } finally {
+      watcher.dispose();
+    }
+  });
+
   it('a new failed id emits, and status failures stay silent', async () => {
     const reader = controllableReader();
     const { events } = callbackEvents();

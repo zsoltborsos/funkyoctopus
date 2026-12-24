@@ -9,16 +9,17 @@ type Lane = 'awaiting' | 'failed' | 'landed';
 
 /**
  * Watches `helmraiser status --json` and turns new awaiting-approval, new failed
- * and new landed run ids into events. The first successful poll is a baseline and
- * notifies nothing, so a sidecar restarted while a run is already parked does
- * not re-alert on the run that is still waiting; the same run_id leaving and
- * re-appearing across polls alerts again, because only unchanged ids stay
- * silent. A failed read emits nothing, throws nothing, and never replaces the
- * baseline — a flapping Helmraiser probe cannot resurrect an old alert.
+ * and new landed run ids into events. An awaiting run also alerts when its
+ * pending approval stage changes. The first successful poll is a baseline and
+ * notifies nothing, so a sidecar restart does not re-alert on parked runs.
+ * A run id that leaves a lane and reappears alerts again. A failed read emits
+ * nothing, throws nothing, and never replaces the baseline — a flapping
+ * Helmraiser probe cannot resurrect an old alert.
  */
 export class HelmraiserWatcher {
   /** Previous successful snapshot per lane; empty until the first succeeded. */
   private readonly seen = new Map<Lane, Set<string>>();
+  private awaitingStages = new Map<string, string>();
   private readonly observers = new Set<{ queue: AsyncQueue<HelmraiserEvent> }>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private polling = false;
@@ -69,6 +70,9 @@ export class HelmraiserWatcher {
         failed: idsOf(status.failed),
         landed: idsOf(status.landed ?? []),
       };
+      const previousAwaitingStages = this.awaitingStages;
+      const awaitingStages = new Map<string, string>(status.awaiting.map((row) => [row.run_id, row.pending]));
+      this.awaitingStages = awaitingStages;
       for (const lane of ['awaiting', 'failed', 'landed'] as const) {
         const previous = this.seen.get(lane);
         if (previous === undefined) {
@@ -78,7 +82,9 @@ export class HelmraiserWatcher {
           this.seen.set(lane, current[lane]);
           continue;
         }
-        const fresh = [...current[lane]].filter((id) => !previous.has(id));
+        const fresh = [...current[lane]].filter((id) =>
+          !previous.has(id) || (lane === 'awaiting' && previousAwaitingStages.get(id) !== awaitingStages.get(id)),
+        );
         this.seen.set(lane, current[lane]);
         for (const id of fresh) {
           const row = (status[lane] ?? []).find((candidate) => candidate.run_id === id);
