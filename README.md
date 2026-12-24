@@ -285,7 +285,7 @@ npm run test:runtime   # opt-in live suite: embedded pi and installed Claude Cod
 `verify` is the default hermetic gate. Tests may use temporary loopback test
 servers and a local Vitest subprocess that lists test files without running
 them. They do not boot the production sidecar, make live model calls, run
-installed agent CLIs or updaters, or modify your real `~/.pi`, `~/.helmraiser`
+installed agent CLIs or updaters, or touch your real `~/.pi`, `~/.helmraiser`
 or `~/.leeboard`. A husky pre-commit hook runs it. Each default Vitest
 invocation gives both projects a temporary `HOME` and removes it on exit
 (`pi-contract.test.ts` alone still reads your installed pi-crew); opt-in

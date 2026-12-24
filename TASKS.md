@@ -68,15 +68,6 @@ there is no way to find an older or landed run from FO.
 cost and reworks through `show --json` / `log --json` and the existing
 RunLog.
 
-## T9 Missed approval alerts, a stale Leeboard inbox and the test-gate docs
-- Status: doing
-- Updated: 2026-12-24
-- Summary: FO can miss telling you a run needs a second approval, and can offer another project's handoffs after a folder switch. The docs also understate what the live test command runs.
-
-**Evidence:** `HelmraiserWatcher.poll` compares run IDs only, so a run that moves from one approval stage to the next between polls alerts nobody. `useLeeboard` can read before the sidecar has moved folder and never read again when neither folder has a session. `npm run test:runtime` also makes real Claude Code calls, which the docs leave out.
-
-**Acceptance:** Helmraiser tasks `helmraiser-notify-on-next-approval-stage`, `leeboard-read-after-folder-switch-settles` and `docs-distinguish-default-and-live-test-gates` land.
-
 ## Later (headlines only)
 
 - Chat fork (pi and Claude tabs).
@@ -95,3 +86,5 @@ RunLog.
   projects (owner deferred UI tweaks 2026-11-23).
 - GitHub social preview upload (`docs/brand/funkyoctopus-social.png`, the
   repository's Settings): the owner's manual step.
+- Name the approval stage in alerts: two approvals for one Helmraiser run now each alert,
+  but the away digest shows two identical "needs approval" lines.

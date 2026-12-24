@@ -1,6 +1,6 @@
 # FunkyOctopus — Current State
 <!-- state-files: 1 -->
-As of: 2026-12-16 (main @ aa74033)
+As of: 2026-12-24 (main @ de5a9b1)
 
 Measured present truth: what is built, how it runs, how it is verified, what
 is missing, and the decisions in force. Each measured claim carries its own date;
@@ -259,7 +259,8 @@ table method is unregistered. Results are not checked at runtime.
     implementer models table, quality, trends, cost and time, failures by
     class, scout funnel, and failed runs with their run log.
   - Opt-in browser and desktop (`notify-send`, `FUNKYOCTOPUS_DESKTOP_NOTIFY=1`)
-    notifications for awaiting, failed and landed runs.
+    notifications for awaiting, failed and landed runs, including when a
+    waiting run moves to a different approval stage (2026-12-24).
   - A missing CLI shows one dim "not installed" line with a link.
 - **Prompts** — a localStorage template list; picking one loads it into the
   composer.
@@ -313,7 +314,7 @@ Nothing above is stubbed; every control reaches the sidecar.
 ## Verification baseline (2026-11-29)
 
 - `npm run verify` (`tsc -b` strict + ESLint with `any`/unused as errors +
-  Vitest): 3243 passed, 1 skipped, in 163 files (3272 passed in 164 files on 2026-12-16). Whole run 132 s wall; Vitest
+  Vitest): 3243 passed, 1 skipped, in 163 files (3298 passed in 165 files on 2026-12-24). Whole run 132 s wall; Vitest
   took 44.7 s at a load average of about 6 on 8 cores (2026-11-29, sampled
   after the run).
   Two Vitest projects: `browser` (`src/`, jsdom) and `node` (`server/`,
@@ -323,7 +324,8 @@ Nothing above is stubbed; every control reaches the sidecar.
   427 passed in 11 files (2026-11-29, 19 s wall).
 - `npm run test:runtime` is the opt-in live suite. It makes real model calls
   on both embedded pi and installed Claude Code and needs working credentials
-  for both. The pi canary passed 22/22 at the pi 1.7.0 promotion (2026-11-28).
+  for both. It is also the live canary for a pi bump; the whole suite passed
+  22/22 at the pi 1.7.0 promotion (2026-11-28).
 - `verify` is the default hermetic gate. Tests may use temporary loopback test
   servers and a local Vitest subprocess that lists test files without running
   them. They do not boot the production sidecar, make live model calls, run
