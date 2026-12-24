@@ -55,6 +55,8 @@ const brief = (overrides: Partial<LeeboardBrief> = {}): LeeboardBrief => ({
   ...overrides,
 });
 
+const originalHandoff = entry('handoff-take-l3-ef56', 'Take the L3 panel', { to: 'project:funkyoctopus' });
+
 const FULL = brief({
   holds: [entry('hold-no-deploys-ab12', 'No deploys while the tunnel is open', { release: 'the tunnel closes', blocks: ['deploy', 'push'] })],
   grants: [entry('grant-fo-owns-the-panel-1a2b', 'FO session owns the panel', { holder: 'session:fo' })],
@@ -63,7 +65,7 @@ const FULL = brief({
     entry('rule-never-sudo-9f9f', 'Never run sudo yourself', { scope: 'global' }),
   ],
   references: [entry('reference-lb-docs-77aa', 'Leeboard design notes')],
-  inbox: [entry('handoff-take-l3-ef56', 'Take the L3 panel', { to: 'project:funkyoctopus' })],
+  inbox: [originalHandoff],
   repoState: [{ path: 'TASKS.md', lastCommit: '2026-10-17', daysAgo: 2, commitsSince: 3 }],
 });
 
@@ -85,8 +87,12 @@ const DIGEST: LeeboardReviewResult = {
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => { resolve = done; });
-  return { promise, resolve };
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
 }
 
 /** The real shell's draft, for tests that check what the composer actually holds. */
@@ -580,14 +586,23 @@ describe('LeeboardPanel: when it asks', () => {
   const originalRoot = '/work/funkyoctopus';
   const alphaRoot = '/work/alpha';
   const alphaHandoff = entry('handoff-alpha-1234', 'Take the Alpha handoff', { scope: 'project:alpha', to: 'project:alpha' });
+  const originalBody = 'Build the panel.';
   const workingFolder = () => screen.getByRole('combobox', { name: 'Working folder' });
+
+  function expectInboxWaiting(detail: HTMLElement) {
+    const inbox = within(detail);
+    expect(inbox.getByText('reading the Leeboard brief…')).toBeInTheDocument();
+    expect(inbox.queryByText(originalHandoff.title)).not.toBeInTheDocument();
+    expect(inbox.queryByRole('button', { name: 'take it' })).not.toBeInTheDocument();
+  }
 
   function mountClaudeFolderSwitch() {
     let sidecarRoot: string | null = originalRoot;
     const rootsRead: (string | null)[] = [];
     const move = deferred<void>();
     const alphaBrief = deferred<LeeboardBriefResult>();
-    const mounted = mount(undefined, undefined, undefined, undefined, undefined, undefined, false, {
+    const show = (id: string) => ({ entry: id === originalHandoff.id ? { ...originalHandoff, body: originalBody } : null });
+    const mounted = mount(undefined, undefined, show, undefined, undefined, undefined, false, {
       folder: originalRoot,
       move: async (folder) => {
         // Claude awaits the history lookup before updating the slot's root.
@@ -614,16 +629,18 @@ describe('LeeboardPanel: when it asks', () => {
     const { open, pane, move, alphaBrief, rootsRead } = mountClaudeFolderSwitch();
     await open('Inbox');
     const inbox = within(pane());
-    expect(await inbox.findByText('Take the L3 panel')).toBeInTheDocument();
+    expect(await inbox.findByText(originalHandoff.title)).toBeInTheDocument();
     await userEvent.selectOptions(workingFolder(), await screen.findByRole('option', { name: 'Alpha' }));
     expect(workingFolder()).toHaveValue(alphaRoot);
     expect(workingFolder()).toBeDisabled();
     const pendingRoots = [...rootsRead];
+    expectInboxWaiting(pane());
 
     await act(() => { move.resolve(); return move.promise; });
     expect(workingFolder()).toBeEnabled();
     expect(rootsRead).toEqual([originalRoot, alphaRoot]);
     expect(pendingRoots).toEqual([originalRoot]);
+    expectInboxWaiting(pane());
 
     await act(() => {
       alphaBrief.resolve({ brief: brief({ project: 'alpha', inbox: [alphaHandoff] }) });
@@ -631,7 +648,56 @@ describe('LeeboardPanel: when it asks', () => {
     });
     const addressedHere = inbox.getByRole('heading', { name: 'Addressed here 1' }).closest('section');
     expect(addressedHere).toContainElement(inbox.getByText(alphaHandoff.title));
-    expect(inbox.queryByText('Take the L3 panel')).not.toBeInTheDocument();
+    expect(inbox.getByRole('button', { name: 'take it' })).toBeEnabled();
+    expect(inbox.queryByText(originalHandoff.title)).not.toBeInTheDocument();
+  });
+
+  it('restores a sessionless Claude inbox after folder refusal', async () => {
+    const { open, pane, move, rootsRead, readReview, composed, send } = mountClaudeFolderSwitch();
+    await open('Inbox');
+    const inbox = within(pane());
+    expect(await inbox.findByText(originalHandoff.title)).toBeInTheDocument();
+    expect(inbox.getByRole('button', { name: 'take it' })).toBeEnabled();
+    await userEvent.selectOptions(workingFolder(), await screen.findByRole('option', { name: 'Alpha' }));
+    expectInboxWaiting(pane());
+
+    // The original inbox is usable again without waiting for the follow-up read.
+    const reread = deferred<LeeboardReviewResult>();
+    readReview.mockReturnValueOnce(reread.promise);
+    await act(async () => {
+      move.reject(new Error('folder not found'));
+      await move.promise.catch(() => undefined);
+    });
+    expect(workingFolder()).toHaveValue(originalRoot);
+    expect(workingFolder()).toBeEnabled();
+    expect(screen.getByRole('alert')).toHaveTextContent('could not switch folder: folder not found');
+    expect(rootsRead).toEqual([originalRoot, originalRoot]);
+    expect(inbox.getByText(originalHandoff.title)).toBeInTheDocument();
+    const take = inbox.getByRole('button', { name: 'take it' });
+    expect(take).toBeEnabled();
+    await userEvent.click(take);
+    await waitFor(() => expect(composed).toEqual([
+      { text: expect.stringContaining(originalBody), chatId: 'main', options: { focus: true, append: true } },
+    ]));
+    expect(send).not.toHaveBeenCalled();
+    await act(() => { reread.resolve(NO_REVIEW); return reread.promise; });
+  });
+
+  it('keeps the inbox usable during a same-folder refresh', async () => {
+    const { open, pane, spine, rootsRead, readReview } = mountClaudeFolderSwitch();
+    await open('Inbox');
+    const inbox = within(pane());
+    expect(await inbox.findByText(originalHandoff.title)).toBeInTheDocument();
+    const { promise, resolve } = deferred<LeeboardReviewResult>();
+    readReview.mockReturnValueOnce(promise);
+    const refresh = within(spine()).getByRole('button', { name: 'Refresh Leeboard' });
+    await userEvent.click(refresh);
+    expect(rootsRead).toEqual([originalRoot, originalRoot]);
+    expect(refresh).toBeDisabled();
+    expect(inbox.getByText(originalHandoff.title)).toBeInTheDocument();
+    expect(inbox.getByRole('button', { name: 'take it' })).toBeEnabled();
+    await act(() => { resolve(NO_REVIEW); return promise; });
+    expect(refresh).toBeEnabled();
   });
 
   it('asks once on mount, again on refresh, and again when the tab’s folder changes — never on its own', async () => {

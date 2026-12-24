@@ -61,7 +61,9 @@ export function useLeeboard(): UseLeeboard {
   const sessionCwd = useSyncExternalStore(chat.subscribe, () => chat.getSnapshot().activeSession?.cwd ?? null);
   const sessionId = useSyncExternalStore(chat.subscribe, () => chat.getSnapshot().activeSession?.id ?? null);
   const [round, setRound] = useState(0);
-  const [state, setState] = useState<Omit<UseLeeboard, 'refresh' | 'loading'> & { answered: string | null }>({
+  const [state, setState] = useState<Omit<UseLeeboard, 'refresh' | 'loading'> & {
+    answered: { folder: string | null; request: string } | null;
+  }>({
     brief: null,
     briefError: null,
     review: null,
@@ -75,7 +77,6 @@ export function useLeeboard(): UseLeeboard {
     answered: null,
   });
   // Which read the panel wants; it is loading until that read has answered.
-  // What was shown stays until then: a refresh does not blank the panel.
   const request = switching ? null : JSON.stringify([folder, sessionCwd, sessionId, round]);
 
   useEffect(
@@ -108,17 +109,23 @@ export function useLeeboard(): UseLeeboard {
         askedError: asked.error,
         holds: holds.value,
         holdsError: holds.error,
-        answered: request,
+        answered: { folder, request },
       });
     });
     return () => {
       live = false;
     };
-  }, [leeboard, request]);
+  }, [leeboard, folder, request]);
 
   const refresh = useCallback(() => setRound((n) => n + 1), []);
   const { answered, ...shown } = state;
-  return { ...shown, loading: request === null || answered !== request, refresh };
+  const loading = request === null || answered?.request !== request;
+  // A refresh retains this folder's inbox, but a switch must not offer another folder's rows.
+  // Keep the cached answer so a refused pick can show it again immediately.
+  if (switching || answered?.folder !== folder) {
+    return { ...shown, brief: null, briefError: null, open: null, openError: null, asked: null, askedError: null, loading, refresh };
+  }
+  return { ...shown, loading, refresh };
 }
 
 export interface UseLeeboardEntry {
