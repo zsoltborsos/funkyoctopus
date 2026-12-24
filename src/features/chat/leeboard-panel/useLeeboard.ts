@@ -47,18 +47,17 @@ function settle<R extends { error?: WireError }, V>(
 
 /**
  * The brief, the owner digest, the routed open requests and this tab's own
- * requests, plus active holds across every scope. Asked on mount (a tab switch remounts the panel), when the tab's
- * folder changes, when the sidecar confirms the tab's session moved folder (a
- * Claude Code tab re-roots only after it has looked up the folder's latest
- * session, so the folder change alone can ask before the slot has moved), when
- * the tab's session changes, and when a turn ends in any tab: an agent writes
- * its `lb request` or `lb reply` during a turn. Never polled.
+ * requests, plus active holds across every scope. Asked on mount (a tab switch
+ * remounts the panel), on confirmed folder changes, when the tab's session
+ * changes, and when a turn ends in any tab: an agent writes its `lb request`
+ * or `lb reply` during a turn. Folder picks defer reads until the sidecar
+ * answers, because it may still be using the old root. Never polled.
  */
 export function useLeeboard(): UseLeeboard {
   const leeboard = useService(LEEBOARD);
   const chat = useService(CHAT_SESSION);
   const tabs = useService(CHAT_SESSIONS);
-  const folder = useTabIdentity().folder;
+  const { folder, switching } = useTabIdentity();
   const sessionCwd = useSyncExternalStore(chat.subscribe, () => chat.getSnapshot().activeSession?.cwd ?? null);
   const sessionId = useSyncExternalStore(chat.subscribe, () => chat.getSnapshot().activeSession?.id ?? null);
   const [round, setRound] = useState(0);
@@ -77,7 +76,7 @@ export function useLeeboard(): UseLeeboard {
   });
   // Which read the panel wants; it is loading until that read has answered.
   // What was shown stays until then: a refresh does not blank the panel.
-  const request = JSON.stringify([folder, sessionCwd, sessionId, round]);
+  const request = switching ? null : JSON.stringify([folder, sessionCwd, sessionId, round]);
 
   useEffect(
     () =>
@@ -88,6 +87,7 @@ export function useLeeboard(): UseLeeboard {
   );
 
   useEffect(() => {
+    if (request === null) return;
     let live = true;
     void Promise.all([
       settle(leeboard.brief(), (r) => r.brief, 'lb brief failed'),
@@ -118,7 +118,7 @@ export function useLeeboard(): UseLeeboard {
 
   const refresh = useCallback(() => setRound((n) => n + 1), []);
   const { answered, ...shown } = state;
-  return { ...shown, loading: answered !== request, refresh };
+  return { ...shown, loading: request === null || answered !== request, refresh };
 }
 
 export interface UseLeeboardEntry {

@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { Container } from '@core/container/container.ts';
 import { ContainerProvider } from '@core/container/ContainerContext.tsx';
+import { ProjectSelector } from '@core/shell/ProjectSelector.tsx';
 import { ShellContext } from '@core/shell/shell-context.ts';
 import { ShellProvider } from '@core/shell/ShellProvider.tsx';
 import { useShell } from '@core/shell/useShell.ts';
@@ -17,7 +18,9 @@ import type {
   LeeboardOpenResult,
   LeeboardReviewResult,
   LeeboardShowResult,
+  ProjectCatalog,
 } from '@shared/transport/protocol.ts';
+import { CHAT_ORCHESTRATOR, type ChatOrchestrator } from '../chat-orchestrator.client.ts';
 import { TAB_IDENTITIES, TAB_IDENTITY } from '../tab-identity.ts';
 import { tabIdentityFor } from '../../../test/tab-identity.ts';
 import { CHAT_SESSION, type ChatLiveActivity, type ChatSession } from '../chat-session.service.ts';
@@ -92,6 +95,13 @@ function DraftProbe() {
   return <div aria-label="shell draft">{shell.chatDraft}</div>;
 }
 
+interface FolderSwitchFixture {
+  folder: string;
+  move: (folder: string | null) => Promise<void>;
+  catalog: ProjectCatalog;
+  readBrief: () => LeeboardBriefResult | Promise<LeeboardBriefResult>;
+}
+
 function mount(
   briefs: LeeboardBriefResult[] = [{ brief: FULL }],
   review: LeeboardReviewResult | Promise<LeeboardReviewResult> = NO_REVIEW,
@@ -100,12 +110,20 @@ function mount(
   mine: LeeboardAskedResult = { asked: [] },
   holds?: LeeboardHoldsResult,
   realShell = false,
+  folderSwitch?: FolderSwitchFixture,
 ) {
   const container = new Container();
   // The tab's folder, as its slot reports it.
-  const { identities, identity, moveTo } = tabIdentityFor('main');
+  const { identities, identity, moveTo } = tabIdentityFor('main', folderSwitch && {
+    kind: 'claude-code', folder: folderSwitch.folder, move: folderSwitch.move,
+  });
   container.registerInstance(TAB_IDENTITY, identity);
   container.registerInstance(TAB_IDENTITIES, identities);
+  if (folderSwitch) {
+    container.registerInstance(CHAT_ORCHESTRATOR, {
+      discoverProjects: () => Promise.resolve(folderSwitch.catalog),
+    } as ChatOrchestrator);
+  }
   // The window's tabs, as far as the panel uses them: turn endings, showing a tab, opening one.
   const activity = new Set<(activity: ChatLiveActivity) => void>();
   const tabs = {
@@ -163,7 +181,7 @@ function mount(
     },
     brief: () => {
       asked.brief += 1;
-      return Promise.resolve(briefs[Math.min(asked.brief - 1, briefs.length - 1)]!);
+      return Promise.resolve(folderSwitch ? folderSwitch.readBrief() : briefs[Math.min(asked.brief - 1, briefs.length - 1)]!);
     },
     review: readReview,
     show: (id: string) => {
@@ -173,6 +191,7 @@ function mount(
   } as unknown as LeeboardClient);
   render(
     <ContainerProvider container={container}>
+      {folderSwitch && <ProjectSelector />}
       {realShell ? (
         <ShellProvider>
           <div className="flex">
@@ -558,6 +577,63 @@ describe('LeeboardPanel: reading an entry', () => {
 });
 
 describe('LeeboardPanel: when it asks', () => {
+  const originalRoot = '/work/funkyoctopus';
+  const alphaRoot = '/work/alpha';
+  const alphaHandoff = entry('handoff-alpha-1234', 'Take the Alpha handoff', { scope: 'project:alpha', to: 'project:alpha' });
+  const workingFolder = () => screen.getByRole('combobox', { name: 'Working folder' });
+
+  function mountClaudeFolderSwitch() {
+    let sidecarRoot: string | null = originalRoot;
+    const rootsRead: (string | null)[] = [];
+    const move = deferred<void>();
+    const alphaBrief = deferred<LeeboardBriefResult>();
+    const mounted = mount(undefined, undefined, undefined, undefined, undefined, undefined, false, {
+      folder: originalRoot,
+      move: async (folder) => {
+        // Claude awaits the history lookup before updating the slot's root.
+        await move.promise;
+        sidecarRoot = folder;
+      },
+      catalog: {
+        globalRoot: '/work',
+        known: [
+          { id: originalRoot, path: originalRoot, name: 'FunkyOctopus', envTier: 'normal' },
+          { id: alphaRoot, path: alphaRoot, name: 'Alpha', envTier: 'normal' },
+        ],
+        folders: [],
+      },
+      readBrief: () => {
+        rootsRead.push(sidecarRoot);
+        return sidecarRoot === alphaRoot ? alphaBrief.promise : { brief: FULL };
+      },
+    });
+    return { ...mounted, move, alphaBrief, rootsRead };
+  }
+
+  it('refreshes a sessionless Claude inbox after folder confirmation', async () => {
+    const { open, pane, move, alphaBrief, rootsRead } = mountClaudeFolderSwitch();
+    await open('Inbox');
+    const inbox = within(pane());
+    expect(await inbox.findByText('Take the L3 panel')).toBeInTheDocument();
+    await userEvent.selectOptions(workingFolder(), await screen.findByRole('option', { name: 'Alpha' }));
+    expect(workingFolder()).toHaveValue(alphaRoot);
+    expect(workingFolder()).toBeDisabled();
+    const pendingRoots = [...rootsRead];
+
+    await act(() => { move.resolve(); return move.promise; });
+    expect(workingFolder()).toBeEnabled();
+    expect(rootsRead).toEqual([originalRoot, alphaRoot]);
+    expect(pendingRoots).toEqual([originalRoot]);
+
+    await act(() => {
+      alphaBrief.resolve({ brief: brief({ project: 'alpha', inbox: [alphaHandoff] }) });
+      return alphaBrief.promise;
+    });
+    const addressedHere = inbox.getByRole('heading', { name: 'Addressed here 1' }).closest('section');
+    expect(addressedHere).toContainElement(inbox.getByText(alphaHandoff.title));
+    expect(inbox.queryByText('Take the L3 panel')).not.toBeInTheDocument();
+  });
+
   it('asks once on mount, again on refresh, and again when the tab’s folder changes — never on its own', async () => {
     const { asked, spine, open, pane, moveTo } = mount([{ brief: FULL }, { brief: brief({ project: 'alpha' }) }]);
     await waitFor(() => expect(asked).toMatchObject({ brief: 1, review: 1, open: 1, asked: 1, holds: 1 }));
