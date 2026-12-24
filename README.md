@@ -279,15 +279,18 @@ scripts/             setup.sh, the systemd service tool, SDK promotion scripts, 
 ```bash
 npm run verify         # strict TypeScript + ESLint + hermetic Vitest suite
 npm run verify:tools   # type-check, lint and test the quarantined tools/pi-upkeep
-npm run test:runtime   # opt-in: real embedded pi and real model calls (needs credentials)
+npm run test:runtime   # opt-in live suite: embedded pi and installed Claude Code (real model calls; needs credentials)
 ```
 
-`verify` is hermetic: no test starts a sidecar, a model, a CLI or an updater,
-or touches your real `~/.pi`, `~/.helmraiser` or `~/.leeboard`. A husky
-pre-commit hook runs it. Each default Vitest invocation gives both projects a
-temporary `HOME` and removes it on exit (`pi-contract.test.ts` alone still reads your
-installed pi-crew); opt-in runtime tests retain your normal
-`HOME` for the installed pi and Claude Code setup.
+`verify` is the default hermetic gate. Tests may use temporary loopback test
+servers and a local Vitest subprocess that lists test files without running
+them. They do not boot the production sidecar, make live model calls, run
+installed agent CLIs or updaters, or modify your real `~/.pi`, `~/.helmraiser`
+or `~/.leeboard`. A husky pre-commit hook runs it. Each default Vitest
+invocation gives both projects a temporary `HOME` and removes it on exit
+(`pi-contract.test.ts` alone still reads your installed pi-crew); opt-in
+runtime tests retain your normal `HOME` for the installed pi and Claude Code
+setup.
 `verify:tools` is not part of the hook; run it when a
 change touches `tools/`. There is no CI. Contributors and coding agents:
 read [`AGENTS.md`](AGENTS.md) for the repository rules, and

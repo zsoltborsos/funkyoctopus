@@ -89,12 +89,15 @@ use it (or do the same by hand) rather than leaving them stale.
 ```bash
 npm run verify        # tsc -b (strict) + eslint (any/unused = error) + vitest
 npm run verify:tools  # tools/pi-upkeep: its own tsc + eslint + vitest (node env)
-npm run test:runtime  # opt-in: real embedded pi + real model turns (needs creds)
+npm run test:runtime  # opt-in live suite: embedded pi and installed Claude Code (real model calls; needs credentials)
 ```
 
-`verify` is the pre-commit hook and must stay hermetic: no default test may
-start a sidecar, model, Hub or updater, or mutate global state. Keep it green
-and keep it fast — its duration is a tracked number in `CURRENT_STATE.md`.
+The pre-commit hook runs `verify`, the default hermetic gate. Default tests may
+use temporary loopback test servers and a local Vitest subprocess for discovery
+only (no test execution in that subprocess). They must not boot the production
+sidecar, make live model calls, run installed agent CLIs or updaters, start a
+Hub, or mutate global state. Keep the gate green and fast — its duration is a
+tracked number in `CURRENT_STATE.md`.
 
 `verify:tools` is **not** run by the hook. Run it yourself whenever a change
 touches `tools/` or anything it imports from the sidecar side —

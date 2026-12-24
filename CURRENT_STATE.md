@@ -321,13 +321,16 @@ Nothing above is stubbed; every control reaches the sidecar.
   runs once pi-crew binds per session (decision 13).
 - `npm run verify:tools` (`tools/pi-upkeep`, its own tsc + ESLint + Vitest):
   427 passed in 11 files (2026-11-29, 19 s wall).
-- `npm run test:runtime` (opt-in, needs model credentials): real embedded pi
-  and real model turns, the live canary for a pi bump; 22/22 at the pi 1.7.0
-  promotion (2026-11-28).
-- `verify` is hermetic: no test starts a sidecar, model, CLI or updater, or
-  touches the real `~/.pi`, `~/.helmraiser` or `~/.leeboard`. The one
-  deliberate outside read: `pi-contract.test.ts` reads the global pi-crew
-  extension when present and skips those cases when it is absent.
+- `npm run test:runtime` is the opt-in live suite. It makes real model calls
+  on both embedded pi and installed Claude Code and needs working credentials
+  for both. The pi canary passed 22/22 at the pi 1.7.0 promotion (2026-11-28).
+- `verify` is the default hermetic gate. Tests may use temporary loopback test
+  servers and a local Vitest subprocess that lists test files without running
+  them. They do not boot the production sidecar, make live model calls, run
+  installed agent CLIs or updaters, or touch the real `~/.pi`, `~/.helmraiser`
+  or `~/.leeboard`. The one read-only exception: `pi-contract.test.ts` reads
+  the installed pi-crew extension when present and skips those cases when it
+  is absent.
 - `pi-contract.test.ts` names every private pi surface FO relies on, so an
   SDK bump fails in `verify`, not in production.
 - Strict TS includes `exactOptionalPropertyTypes` and
