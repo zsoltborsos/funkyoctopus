@@ -243,9 +243,12 @@ table method is unregistered. Results are not checked at runtime.
 - **Helmraiser** (`src/features/jobs/`) — a `queue | dashboard` switch.
   - Queue view: a "LAST 24H" headline strip; a running intake or preflight check as
     `<project>: checking a task before queueing · <n> min` (T8, 2026-12-16); RUNNING (ABORT, run log),
-    AWAITING YOUR APPROVAL (plan, scope and merge rows: APPROVE, confirm-first
-    REJECT, REWORK with a note and/or rebase and earlier rounds; REVIEW with
-    summary, verdict and diff stat; review in the originating chat or a fresh
+    AWAITING YOUR APPROVAL (every row: approve and confirm-first REJECT;
+    plan: the plan text and an optional approval note; scope: the requested
+    paths and the reason; merge: REVIEW with summary, verdict and diff stat,
+    REWORK with a note and/or rebase, and earlier rounds;
+    merge rows, and plan rows whose originating chat is still available,
+    can be reviewed in that chat or a fresh
     one), QUEUED NEXT (why each task is held; remove), FAILED · 24H (RETRY /
     RETRY (IMPLEMENT), run log). Worker START/STOP and PAUSE/RESUME. A scout
     lens grid per focus project with per-cell Scout and Cancel, per-lens
