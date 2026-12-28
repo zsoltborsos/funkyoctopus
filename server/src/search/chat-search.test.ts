@@ -291,6 +291,19 @@ describe('snippets', () => {
 
   it('shows the start of the chat when only its name matched', async () => {
     expect(await snippetFor('how do I cache things?', 'quarterly', 'Quarterly planning')).toBe('how do I cache things?');
+
+    const text = [
+      'Can we speed up the first page load without making stale data more common?',
+      'I want to start by measuring how often readers hit the app cache.',
+      'Please compare a cold start with a repeat visit on a slow connection and record the time to first paint for each run.',
+      'Try a shorter expiry only after we have a baseline, so we can tell whether it actually changes what readers see.',
+      'At the end, attach the timing table and note which measurements we should repeat before shipping.',
+    ].join(' ');
+
+    expect(await snippetFor(text, 'quarterly', 'Quarterly planning'), 'title-only excerpt starts at the beginning').toBe(
+      'Can we speed up the first page load without making stale data more common? ' +
+        'I want to start by measuring how often readers hit the app cache.…',
+    );
   });
 });
 
