@@ -1,6 +1,6 @@
 # FunkyOctopus — Confirmed Tasks
 <!-- state-files: 1 -->
-Next free ID: T12
+Next free ID: T13
 
 Only current, evidence-backed work belongs here. Remove completed tasks rather
 than preserving a progress history. Later tranches are headlines; their slices
@@ -67,6 +67,17 @@ there is no way to find an older or landed run from FO.
 **Acceptance:** find any past run, then open its timeline, verify, review,
 cost and reworks through `show --json` / `log --json` and the existing
 RunLog.
+
+## T12 — Correct the approval controls in the state file
+- Status: doing
+- Updated: 2026-12-28
+- Summary: The list of what is built says every waiting run can be reviewed and sent back, but only finished work can.
+
+**Evidence:** `CURRENT_STATE.md` gives plan, scope and merge rows one shared list of controls. In
+`src/features/jobs/AwaitingRow.tsx`, REVIEW and REWORK exist only on merge rows. Helmraiser task
+`docs-helmraiser-approval-controls-by-stage`.
+
+**Acceptance:** the entry lists the controls each kind of row has.
 
 ## Later (headlines only)
 
