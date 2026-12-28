@@ -273,7 +273,7 @@ describe('LeeboardPanel: content', () => {
     const { open, pane } = mount([{ brief: FULL }], {
       review: {
         new: [{ id: 'rule-new-1111', kind: 'rule', scope: 'global', title: 'A new rule', status: 'active' }],
-        changed: [],
+        changed: [{ id: 'hold-changed-3333', kind: 'hold', scope: 'global', title: 'A changed hold', status: 'active' }],
         closed: [{ id: 'hold-old-2222', kind: 'hold', scope: 'machine', title: 'An old hold', status: 'released' }],
       },
     });
@@ -281,6 +281,9 @@ describe('LeeboardPanel: content', () => {
     expect(await within(pane()).findByText(/Peek only/)).toBeInTheDocument();
     expect(within(pane()).getByText('A new rule')).toBeInTheDocument();
     expect(within(pane()).getByText('hold · machine · released')).toBeInTheDocument();
+    const changed = within(pane()).getByText('Changed', { selector: 'summary' });
+    await userEvent.click(changed);
+    expect(within(changed.closest('details')!).getByText('A changed hold')).toBeVisible();
     expect(within(pane()).queryByRole('button', { name: /seen|mark/i })).toBeNull();
   });
 
