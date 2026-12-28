@@ -1,6 +1,6 @@
 # FunkyOctopus — Confirmed Tasks
 <!-- state-files: 1 -->
-Next free ID: T11
+Next free ID: T12
 
 Only current, evidence-backed work belongs here. Remove completed tasks rather
 than preserving a progress history. Later tranches are headlines; their slices
@@ -67,6 +67,18 @@ there is no way to find an older or landed run from FO.
 **Acceptance:** find any past run, then open its timeline, verify, review,
 cost and reworks through `show --json` / `log --json` and the existing
 RunLog.
+
+## T11 — Correct two sets of instructions
+- Status: doing
+- Updated: 2026-12-28
+- Summary: The setup guide is wrong about folder paths and the preview server, and the contributor guide leaves a file out of a check.
+
+**Evidence:** checked against the code on 28 Dec 2026. One Helmraiser task each:
+
+- `docs-local-folder-discovery-and-preview`: `README.md` and `.env.example` say `~` never expands and that the folder scan stops one level down; for `FUNKYOCTOPUS_PROJECT_ROOTS` neither is true. Following the `vite preview` note gives a page that cannot reach the sidecar.
+- `docs-tools-gate-sidecar-probe`: `AGENTS.md` lists the files that need `verify:tools` but omits `server/src/upkeep/sidecar-probe.ts`, which `tools/pi-upkeep/upkeep-cli.ts` imports.
+
+**Acceptance:** both are merged and match the code.
 
 ## Later (headlines only)
 
