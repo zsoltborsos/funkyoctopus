@@ -314,7 +314,7 @@ Nothing above is stubbed; every control reaches the sidecar.
 ## Verification baseline (2026-11-29)
 
 - `npm run verify` (`tsc -b` strict + ESLint with `any`/unused as errors +
-  Vitest): 3243 passed, 1 skipped, in 163 files (3298 passed in 165 files on 2026-12-24). Whole run 132 s wall; Vitest
+  Vitest): 3243 passed, 1 skipped, in 163 files (3304 passed in 165 files on 2026-12-28). Whole run 132 s wall; Vitest
   took 44.7 s at a load average of about 6 on 8 cores (2026-11-29, sampled
   after the run).
   Two Vitest projects: `browser` (`src/`, jsdom) and `node` (`server/`,
