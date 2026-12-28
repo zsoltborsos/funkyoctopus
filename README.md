@@ -136,6 +136,23 @@ sidecar with `SIDECAR_PORT=14788
 FUNKYOCTOPUS_WS_ORIGINS=http://localhost:5199,http://127.0.0.1:5199`. Do not
 widen the allow-list to a wildcard.
 
+**Local preview** (Vite serving the built UI):
+
+Set `VITE_SIDECAR_URL` to the actual sidecar WebSocket URL when you build,
+then allow the exact preview Origin on that sidecar with
+`FUNKYOCTOPUS_WS_ORIGINS`. For example, with a sidecar on port 14788:
+
+```bash
+VITE_SIDECAR_URL=ws://127.0.0.1:14788/ws npm run build
+FUNKYOCTOPUS_WS_ORIGINS=http://127.0.0.1:4173 npm run dev:server
+# In a separate terminal:
+npm run preview -- --host 127.0.0.1 --port 4173 --strictPort
+```
+
+Open `http://127.0.0.1:4173`. Without the build-time override, the browser
+tries the preview server's own `/ws`. The Origin override only authorizes
+that browser Origin; it does not set the WebSocket URL.
+
 **Always-on service** (a systemd user service on `http://127.0.0.1:14787`):
 
 ```bash
