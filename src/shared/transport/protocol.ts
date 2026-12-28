@@ -1150,6 +1150,8 @@ export interface HelmraiserStatus {
   never_startable?: HelmraiserNeverStartable[];
   /** Runs ended in the last 24 h; Helmraiser d14f7f2+, so older output omits it. */
   landed?: HelmraiserStatusLanded[];
+  /** Waiting draft counts by project path; older Helmraiser output omits them. */
+  drafts?: Record<string, number>;
   /** Scout lifecycle; older Helmraiser output omits it. */
   scouts?: HelmraiserScouts;
   status_path: string;

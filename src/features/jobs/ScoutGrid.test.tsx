@@ -12,6 +12,7 @@ import type {
 import { WireCallError } from '@shared/transport/errors.ts';
 import { WORKFLOW } from './workflow.client.ts';
 import { ScoutGrid, type ScoutCellError } from './ScoutGrid.tsx';
+import { scoutSettingsFixture } from './scout-settings.fixture.ts';
 import { makeHelmraiserStats, makeStatsScoutRow } from './__fixtures__/helmraiser-stats.ts';
 
 const A = '/work/alpha';
@@ -30,6 +31,7 @@ function makeScouts(overrides: Partial<HelmraiserScouts> = {}): HelmraiserScouts
 interface GridProps {
   scouts: HelmraiserScouts;
   queue: HelmraiserStatus['queue'];
+  drafts?: HelmraiserStatus['drafts'];
   blocked: boolean;
   errors: ScoutCellError[];
 }
@@ -38,6 +40,7 @@ function setup(options: {
   stats?: HelmraiserStats | ((...args: unknown[]) => Promise<HelmraiserStats>);
   scouts?: HelmraiserScouts;
   queue?: HelmraiserStatus['queue'];
+  drafts?: HelmraiserStatus['drafts'];
   blocked?: boolean;
   errors?: ScoutCellError[];
 } = {}) {
@@ -52,11 +55,15 @@ function setup(options: {
       <ScoutGrid {...props} onRequest={onRequest} onCancel={onCancel} />
     </ContainerProvider>
   );
-  const initial: GridProps = { scouts: options.scouts ?? makeScouts(), queue: options.queue ?? QUEUE, blocked: options.blocked ?? false, errors: options.errors ?? [] };
+  const initial: GridProps = {
+    scouts: options.scouts ?? makeScouts(), queue: options.queue ?? QUEUE, drafts: options.drafts,
+    blocked: options.blocked ?? false, errors: options.errors ?? [],
+  };
   const rendered = render(view(initial));
+  const update = (next: Partial<GridProps>) => rendered.rerender(view({ ...initial, ...next }));
   return {
-    stats, onRequest, onCancel,
-    update: (next: Partial<GridProps>) => rendered.rerender(view({ ...initial, ...next })),
+    stats, onRequest, onCancel, update,
+    updateAndSettle: (next: Partial<GridProps>) => act(async () => { update(next); await Promise.resolve(); }),
     unmount: rendered.unmount,
   };
 }
@@ -434,6 +441,72 @@ describe('ScoutGrid refetching', () => {
     update({ scouts: makeScouts({ recent: [recentRow('scout-2')] }), queue: { ...QUEUE, landed: 1, failed: 1 } });
     await waitFor(() => expect(stats).toHaveBeenCalledTimes(8));
     expect(stats.mock.calls.every((args) => args.length === 1 && args[0] === 'all')).toBe(true);
+  });
+
+  it('reads the stats again when a draft is queued, returned to the drafts or dropped', async () => {
+    const answer = (outcomes: Partial<HelmraiserStatsScoutRow>) =>
+      makeHelmraiserStats([makeStatsScoutRow(A, 'state', outcomes)]);
+    const { stats, updateAndSettle } = setup({ drafts: { [A]: 2, [B]: 3 }, stats: answer({ pending: 2 }) });
+    const outcomes = () => within(cell(A, 'state')).getAllByRole('listitem').map((item) => item.textContent);
+    await screen.findByRole('table');
+    expect(stats).toHaveBeenCalledTimes(1);
+    expect(outcomes()).toEqual(['2 pending']);
+
+    await updateAndSettle({ drafts: { [B]: 3, [A]: 2 } });
+    expect(stats).toHaveBeenCalledTimes(1);
+
+    stats.mockResolvedValueOnce(answer({ pending: 1, queued: 1 }));
+    await updateAndSettle({ drafts: { [A]: 1, [B]: 3 } });
+    expect(stats).toHaveBeenCalledTimes(2);
+    expect(outcomes()).toEqual(['1 queued', '1 pending']);
+
+    stats.mockResolvedValueOnce(answer({ pending: 2 }));
+    await updateAndSettle({ drafts: { [A]: 2, [B]: 3 } });
+    expect(stats).toHaveBeenCalledTimes(3);
+    expect(outcomes()).toEqual(['2 pending']);
+
+    stats.mockResolvedValueOnce(answer({ pending: 1, dropped: 1 }));
+    await updateAndSettle({ drafts: { [A]: 1, [B]: 3 } });
+    expect(stats).toHaveBeenCalledTimes(4);
+    expect(outcomes()).toEqual(['1 pending', '1 dropped']);
+  });
+
+  it('reads the stats again when a lens setting changes', async () => {
+    freezeClock();
+    const { lenses } = scoutSettingsFixture();
+    const manual = makeStatsScoutRow(A, 'state', {
+      last_scout_ok: true, last_scout_ended_at: '2026-11-21T17:00:00Z', last_scout_drafts: 1,
+      next_eligible_at: '2026-11-22T17:00:00Z',
+    });
+    const { stats, updateAndSettle } = setup({ scouts: makeScouts({ lenses }), stats: makeHelmraiserStats([manual]) });
+    const stateCell = () => within(cell(A, 'state'));
+    await screen.findByRole('table');
+    expect(stats).toHaveBeenCalledTimes(1);
+    expect(stateCell().queryByText(/ready|next in/)).not.toBeInTheDocument();
+
+    const { guardrails, tests, docs, state } = scoutSettingsFixture().lenses;
+    const reordered = { guardrails, tests, docs, state };
+    await updateAndSettle({ scouts: makeScouts({ lenses: reordered }) });
+    expect(stats).toHaveBeenCalledTimes(1);
+
+    const configured: typeof lenses = { ...reordered, state: { ...state, source: { auto: 'config', cooldown_hours: 'config' } } };
+    await updateAndSettle({ scouts: makeScouts({ lenses: configured }) });
+    expect(stats).toHaveBeenCalledTimes(1);
+
+    const automatic = { ...configured, state: { ...configured.state, auto: true } };
+    stats.mockResolvedValueOnce(makeHelmraiserStats([{ ...manual, auto: true }]));
+    await updateAndSettle({ scouts: makeScouts({ lenses: automatic }) });
+    expect(stats).toHaveBeenCalledTimes(2);
+    expect(stateCell().getByText('ready (auto)')).toBeInTheDocument();
+
+    const longer = { ...automatic, state: { ...automatic.state, cooldown_hours: 27 } };
+    stats.mockResolvedValueOnce(makeHelmraiserStats([
+      { ...manual, auto: true, cooldown_hours: 27, next_eligible_at: '2026-11-22T20:00:00Z' },
+    ]));
+    await updateAndSettle({ scouts: makeScouts({ lenses: longer }) });
+    expect(stats).toHaveBeenCalledTimes(3);
+    expect(stateCell().getByText('next in 2h')).toBeInTheDocument();
+    expect(stateCell().queryByText('ready (auto)')).not.toBeInTheDocument();
   });
 
   it('shows the answer to the latest read when an earlier one arrives late', async () => {

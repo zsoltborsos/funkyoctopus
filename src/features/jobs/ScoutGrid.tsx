@@ -149,17 +149,20 @@ function Cell({ project, lens, row, pending, running, error, now, paused, blocke
 }
 
 /**
- * What the stats can have changed on: which scouts are asked for or running, the
- * newest finished scout, and runs that landed or failed (draft outcomes follow
- * them). Anything else in a status poll leaves the stats as they are.
+ * Refresh stats when scouts are requested, running or finished, when runs land
+ * or fail, or when waiting draft counts or effective lens settings change.
  */
-function statsKey(scouts: HelmraiserScouts, queue: HelmraiserStatus['queue']): string {
+function statsKey(scouts: HelmraiserScouts, queue: HelmraiserStatus['queue'], drafts: HelmraiserStatus['drafts']): string {
   return JSON.stringify([
     scouts.pending.map((pending) => JSON.stringify([pending.project, pending.lens ?? 'state'])).sort(),
     scouts.running.map((running) => running.scout_id).sort(),
     scouts.recent[0]?.scout_id ?? null,
     queue.landed,
     queue.failed,
+    drafts ? Object.entries(drafts).map((entry) => JSON.stringify(entry)).sort() : [],
+    scouts.lenses ? Object.entries(scouts.lenses)
+      .map(([lens, { auto, cooldown_hours }]) => JSON.stringify([lens, auto, cooldown_hours]))
+      .sort() : [],
   ]);
 }
 
@@ -174,6 +177,7 @@ export interface ScoutCellError {
 export interface ScoutGridProps {
   scouts: HelmraiserScouts;
   queue: HelmraiserStatus['queue'];
+  drafts?: HelmraiserStatus['drafts'];
   /** Any request or cancel in flight, or the whole panel disabled. */
   blocked: boolean;
   errors: ScoutCellError[];
@@ -186,7 +190,7 @@ export interface ScoutGridProps {
  * to be decided, from `helmraiser stats`, with the live pending and running
  * scouts from status laid over their cells.
  */
-export function ScoutGrid({ scouts, queue, blocked, errors, onRequest, onCancel }: ScoutGridProps) {
+export function ScoutGrid({ scouts, queue, drafts, blocked, errors, onRequest, onCancel }: ScoutGridProps) {
   const workflow = useService(WORKFLOW);
   const [stats, setStats] = useState<HelmraiserStats | null>(null);
   // The last read failed; the stats on screen, if any, are the last good ones.
@@ -194,7 +198,7 @@ export function ScoutGrid({ scouts, queue, blocked, errors, onRequest, onCancel 
   // Elapsed time ticks each second, but only while a scout runs; ages and countdowns read to the minute.
   const now = useNow(scouts.running.length > 0 ? 1_000 : 60_000);
 
-  const key = statsKey(scouts, queue);
+  const key = statsKey(scouts, queue, drafts);
   useEffect(() => {
     let live = true;
     void workflow.stats('all').then(
