@@ -1,6 +1,6 @@
 # FunkyOctopus — Confirmed Tasks
 <!-- state-files: 1 -->
-Next free ID: T10
+Next free ID: T11
 
 Only current, evidence-backed work belongs here. Remove completed tasks rather
 than preserving a progress history. Later tranches are headlines; their slices
@@ -67,6 +67,20 @@ there is no way to find an older or landed run from FO.
 **Acceptance:** find any past run, then open its timeline, verify, review,
 cost and reworks through `show --json` / `log --json` and the existing
 RunLog.
+
+## T10 — Small fixes and two tests that prove nothing
+- Status: doing
+- Updated: 2026-12-28
+- Summary: Two small faults in daily use and two tests that would pass with the behaviour broken.
+
+**Evidence:** checked against the code on 28 Dec 2026. One Helmraiser task each:
+
+- `scout-grid-refresh-after-queue-and-settings`: the scout grid keeps old counts and readiness after a draft is queued, returned or dropped, or a lens setting changes.
+- `switcher-enter-waits-for-current-search`: Enter in the quick switcher can open a chat from the previous query.
+- `test-leeboard-digest-changed-rows`: the digest test gives no changed entry, so the Changed rows could vanish unnoticed.
+- `test-search-title-only-long-snippet`: the title-only search test uses a text too short to tell its start from its end.
+
+**Acceptance:** each is merged with a test that fails on the old or deliberately broken code.
 
 ## Later (headlines only)
 
