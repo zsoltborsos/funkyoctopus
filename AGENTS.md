@@ -99,12 +99,15 @@ sidecar, make live model calls, run installed agent CLIs or updaters, start a
 Hub, or mutate global state. Keep the gate green and fast — its duration is a
 tracked number in `CURRENT_STATE.md`.
 
-`verify:tools` is **not** run by the hook. Run it yourself whenever a change
-touches `tools/` or anything it imports from the sidecar side —
+Run `npm run verify:tools` before committing any change under `tools/` or to
+code those tools depend on. The pre-commit hook does not run this gate.
+
+Examples of dependencies (not an exhaustive list):
+`server/src/upkeep/sidecar-probe.ts`,
 `server/src/upkeep/{state-path,embedded-state,detect,stable-latest,versions,upkeep}.ts`,
 `server/src/util/run-command.ts`, `server/src/util/tail-buffer.ts`,
 `server/src/security/vault.ts`, `server/src/pi/{pi-chat,model-catalog}.ts`,
-`src/shared/transport/protocol.ts` — and before committing such a change.
+and `src/shared/transport/protocol.ts`.
 
 ## Running locally
 
