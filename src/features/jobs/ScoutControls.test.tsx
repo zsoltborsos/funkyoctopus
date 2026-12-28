@@ -88,6 +88,16 @@ describe('ScoutControls grid and requests', () => {
     expect(screen.getByRole('table').compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it('refreshes grid stats when the last waiting draft disappears from status', async () => {
+    const status = { ...statusWith(makeScouts()), drafts: { [A]: 1 } };
+    const { stats, update } = setup({ status });
+    await grid();
+    expect(stats).toHaveBeenCalledExactlyOnceWith('all');
+
+    await act(async () => { update({ ...status, drafts: {} }); await Promise.resolve(); });
+    expect(stats.mock.calls).toEqual([['all'], ['all']]);
+  });
+
   it('shows mixed result feedback by project basename and keeps it across a status refresh', async () => {
     const { requestScouts, refresh, update } = setup();
     await grid();

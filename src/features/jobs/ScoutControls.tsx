@@ -84,7 +84,7 @@ export function ScoutControls({ status, onRefresh, disabled }: {
       {!status && <p className="text-muted">Scout status unavailable</p>}
       {status && !scouts && <p className="text-muted">Update Helmraiser to enable scouting</p>}
       {status && scouts && (
-        <ScoutGrid scouts={scouts} queue={status.queue} blocked={blocked} errors={cellErrors}
+        <ScoutGrid scouts={scouts} queue={status.queue} drafts={status.drafts} blocked={blocked} errors={cellErrors}
           onRequest={(project, lens) => void requestScout(project, lens)}
           onCancel={(project, lens) => void cancelScout(project, lens)} />
       )}
