@@ -617,6 +617,57 @@ describe('QuickSwitcher stored chats', () => {
     expect(selected()).toHaveTextContent('Lexer notes');
   });
 
+  it('does not open a result of the previous query on Enter', async () => {
+    const { search, sessions } = await withStoredChats();
+    type('parser rewrite');
+    expect(selected()).toHaveTextContent('Parser rewrite');
+    expect(screen.getByRole('status')).toHaveTextContent('searching stored chats…');
+    expect(search.queries).toEqual(['parser']);
+
+    key('Enter');
+    expect(sessions.reviewed).toEqual([]);
+    expect(dialog()).toBeInTheDocument();
+
+    await wait(250);
+    expect(search.queries).toEqual(['parser', 'parser rewrite']);
+    key('ArrowDown');
+    expect(selected()).toHaveTextContent('Lexer notes');
+    key('Enter');
+    expect(sessions.reviewed).toEqual([]);
+    expect(dialog()).toBeInTheDocument();
+
+    await settle(() => search.calls[1]?.answer(result('Refined parser chat')));
+    expect(sessions.reviewed).toEqual([]);
+    expect(selected()).toHaveTextContent('Refined parser chat');
+    await settle(() => key('Enter'));
+    expect(sessions.reviewed).toEqual(['claude-code:Refined parser chat']);
+    expect(dialog()).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { kind: 'view', initial: 'hel', refined: 'helm', view: 'jobs', activated: [] },
+    { kind: 'tab', initial: 'par', refined: 'parser', view: 'chat', activated: ['b'] },
+  ])(
+    'jumps to a matching $kind on Enter while stored chat search is pending',
+    async ({ initial, refined, view, activated }) => {
+      const { search, sessions } = setup();
+      fireEvent.click(screen.getByRole('button', { name: 'go to settings' }));
+      open();
+      type(initial);
+      await wait(250);
+      await settle(() => search.calls[0]?.answer(result('Earlier result')));
+
+      type(refined);
+      expect(screen.getByRole('status')).toHaveTextContent('searching stored chats…');
+      key('Enter');
+
+      expect(shown()).toBe(view);
+      expect(sessions.activated).toEqual(activated);
+      expect(sessions.reviewed).toEqual([]);
+      expect(dialog()).not.toBeInTheDocument();
+    },
+  );
+
   it('opens the stored chat on Enter through reviewInOrigin, then shows chat and closes', async () => {
     const { sessions } = await withStoredChats('settings');
     let finish!: (chatId: string) => void;
@@ -641,8 +692,10 @@ describe('QuickSwitcher stored chats', () => {
     expect(screen.getByRole('button', { name: 'go to settings' })).not.toHaveFocus();
   });
 
-  it('opens the stored chat on a click, and focus goes back to the composer when the switcher opened over chat', async () => {
+  it('opens a retained stored chat on a click and restores focus to the composer', async () => {
     const { sessions } = await withStoredChats();
+    type('parser rewrite');
+    expect(screen.getByRole('status')).toHaveTextContent('searching stored chats…');
     await settle(() => fireEvent.click(screen.getByRole('option', { name: /Parser rewrite/ })));
 
     expect(sessions.reviewed).toEqual(['claude-code:Parser rewrite']);

@@ -146,7 +146,7 @@ function SwitcherDialog({ onClose }: { onClose: () => void }) {
         break;
       case 'Enter':
         e.preventDefault();
-        if (active) pick(active);
+        if (active && (active.kind !== 'stored' || stored.phase === 'done')) pick(active);
         break;
       case 'Escape':
         e.preventDefault();
