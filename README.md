@@ -168,10 +168,12 @@ The sidecar reads an optional settings file at startup:
 (which works from the real environment only). The format is one `KEY=VALUE`
 per line, `#` comments, optional quotes. **A variable already set in the real
 environment wins over the file.** A missing file is fine; a file that exists
-but cannot be read stops the sidecar. Paths are used literally (no `~`
-expansion), so give absolute paths. `scripts/setup.sh` writes a fully
-commented template, and [`.env.example`](.env.example) is the same reference
-in source form. Changes need a sidecar restart.
+but cannot be read stops the sidecar. Prefer absolute paths. Except for
+`FUNKYOCTOPUS_PROJECT_ROOTS`, path settings use the supplied paths literally,
+without `~` expansion. This includes `FUNKYOCTOPUS_WORKSPACE_ROOT`,
+`FUNKYOCTOPUS_VAULT_PATH`, and `HELMRAISER_DATA_DIR`. `scripts/setup.sh` writes a
+fully commented template, and [`.env.example`](.env.example) is the same
+reference in source form. Changes need a sidecar restart.
 
 The service sets `SIDECAR_HOST`, `SIDECAR_PORT` and `FUNKYOCTOPUS_SERVE_UI` in
 its unit, so those three cannot be changed from `config.env` for the service.
@@ -184,7 +186,7 @@ its unit, so those three cannot be changed from `config.env` for the service.
 | `FUNKYOCTOPUS_PROVIDER` | pi's own `defaultProvider` | Provider pi drives. Must exist in `~/.pi/agent/models-store.json`. With neither provider nor model set here or in pi, pi chats do not start and the UI says so. |
 | `FUNKYOCTOPUS_MODEL` | pi's own `defaultModel` | Model pi drives. |
 | `FUNKYOCTOPUS_WORKSPACE_ROOT` | `~/Work` | Starting folder for the Global space until you pick a project. |
-| `FUNKYOCTOPUS_PROJECT_ROOTS` | `~/projects` | Comma-separated folders scanned one level deep for the folder list. |
+| `FUNKYOCTOPUS_PROJECT_ROOTS` | `~/projects` | Comma-separated scan roots. In each entry, `~` and `~/…` expand relative to the sidecar user's home directory. |
 | `FUNKYOCTOPUS_VAULT_PATH` | `~/.funkyoctopus/vault.json` | Vault rules file; created with the default `~/.ssh` block rule if absent. |
 | `HELMRAISER_BIN` | `helmraiser` | Helmraiser CLI the sidecar runs. |
 | `HELMRAISER_DATA_DIR` | `~/.helmraiser` | Helmraiser's run store, read for plans and reviews. |
@@ -199,6 +201,11 @@ its unit, so those three cannot be changed from `config.env` for the service.
 | `FUNKYOCTOPUS_UPKEEP_INTERVAL_MS` | `86400000` | Interval for that automatic update. |
 | `FUNKYOCTOPUS_CONFIG` | `~/.funkyoctopus/config.env` | Path of the settings file itself (real environment only). |
 | `VITE_SIDECAR_URL` | `ws://127.0.0.1:14788/ws` in dev | Browser-to-sidecar WebSocket URL, read by Vite at build or dev time from the environment or a repository-root `.env`, not from `config.env`. |
+
+The **Folders** list scans the Global root and the configured project roots.
+It offers existing roots, their immediate directories, and Git repositories
+one level below immediate directories that are not themselves Git repositories.
+It does not scan deeper.
 
 The `fo` client reads `FO_URL` and `SIDECAR_PORT` from the real environment
 only.
