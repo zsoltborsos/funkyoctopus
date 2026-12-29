@@ -63,9 +63,12 @@ export async function readEntry(run: LbCliRunner, id: string): Promise<LeeboardS
   return { entry: { ...entry, body: raw.body } };
 }
 
-/** The owner digest. **Always `--peek`**: without it `lb review` marks the digest seen. */
+/**
+ * The owner digest. **Never `--mark-seen`**, which moves the owner's review
+ * cursor. When nothing is new `lb` prints nothing at all, even with `--json`.
+ */
 export async function readReview(run: LbCliRunner): Promise<LeeboardReviewResult> {
-  const out = await runJson(run, ['review', '--peek', '--json']);
+  const out = await runJson(run, ['review', '--json'], { new: [], changed: [], closed: [] });
   if ('error' in out) return { review: null, error: out.error };
   const raw = obj(out.value);
   if (!raw) return { review: null, error: badOutput('lb review') };
@@ -151,7 +154,8 @@ export async function readAsked(run: LbCliRunner, session: string): Promise<Leeb
   return { asked };
 }
 
-async function runJson(run: LbCliRunner, args: string[]): Promise<{ value: unknown } | { error: WireError }> {
+/** `whenEmpty` is the value of a successful read that printed nothing; without it, that is bad output. */
+async function runJson(run: LbCliRunner, args: string[], whenEmpty?: unknown): Promise<{ value: unknown } | { error: WireError }> {
   const command = `lb ${args[0]}`;
   const result = await run(args).catch((e: unknown) => ({
     code: 1,
@@ -169,6 +173,7 @@ async function runJson(run: LbCliRunner, args: string[]): Promise<{ value: unkno
     const detail = firstLine(result.stderr);
     return { error: { code: 'leeboard_failed', message: `${command} exited ${result.code}${detail ? `: ${detail}` : ''}` } };
   }
+  if (whenEmpty !== undefined && result.stdout.trim() === '') return { value: whenEmpty };
   try {
     return { value: JSON.parse(result.stdout) as unknown };
   } catch {

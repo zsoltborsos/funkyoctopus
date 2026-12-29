@@ -8,7 +8,7 @@
  *
  * Same constraints as ui-shots.mjs: needs a Vite serving FunkyOctopus; the
  * browser is picked by `scripts/lib/ui-browser.mjs`; never starts or stops
- * servers. Only read-only `lb` calls happen behind it (brief, show, review --peek,
+ * servers. Only read-only `lb` calls happen behind it (brief, show, review,
  * list).
  *
  * `--routing <project>` adds the T3 L5 inbox routing: it opens the "open a

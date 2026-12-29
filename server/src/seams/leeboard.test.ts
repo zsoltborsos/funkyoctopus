@@ -185,14 +185,14 @@ describe('leeboard.show', () => {
 });
 
 describe('leeboard.review', () => {
-  it('always peeks, so reading the digest never marks it seen', async () => {
+  it('never passes --mark-seen, so reading the digest never marks it seen', async () => {
     const row = { id: 'rule-new-one-1111', kind: 'rule', scope: 'global', title: 'New one', status: 'active', harness: 'bosun' };
     const { invoke, calls } = seam(() => ok({ new: [row], changed: [], closed: [] }));
     const result = await invoke('leeboard.review', {});
-    await invoke('leeboard.review', { peek: false });
+    await invoke('leeboard.review', { markSeen: true });
     expect(calls).toEqual([
-      ['review', '--peek', '--json'],
-      ['review', '--peek', '--json'],
+      ['review', '--json'],
+      ['review', '--json'],
     ]);
     expect(result).toEqual({
       review: {
@@ -201,6 +201,21 @@ describe('leeboard.review', () => {
         closed: [],
       },
     });
+  });
+
+  it('reads no output as an empty digest: lb prints nothing, even with --json, when nothing is new', async () => {
+    const { invoke } = seam(() => ({ code: 0, stdout: '', stderr: '' }));
+    expect(await invoke('leeboard.review', {})).toEqual({ review: { new: [], changed: [], closed: [] } });
+  });
+
+  it('still reports a failed read and output that is not JSON', async () => {
+    const failed = seam(() => ({ code: 1, stdout: '', stderr: "lb: Unknown option '--x'\n" }));
+    expect(await failed.invoke('leeboard.review', {})).toEqual({
+      review: null,
+      error: { code: 'leeboard_failed', message: "lb review exited 1: lb: Unknown option '--x'" },
+    });
+    const garbled = seam(() => ({ code: 0, stdout: 'not json', stderr: '' }));
+    expect(await garbled.invoke('leeboard.review', {})).toMatchObject({ review: null, error: { code: 'leeboard_bad_output' } });
   });
 });
 

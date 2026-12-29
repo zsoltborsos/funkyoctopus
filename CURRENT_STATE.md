@@ -235,7 +235,8 @@ table method is unregistered. Results are not checked at runtime.
     a busy lock refuses silently;
   - every active hold across projects, yellow where it applies to this tab
     and dim elsewhere;
-  - the `lb review --peek` digest, with `review with an agent ▾`.
+  - the `lb review` digest, with `review with an agent ▾`, and `housekeeping ▾` for a
+    pass over the whole store. Both open a global tab with an unsent prompt.
 
   Entries open read-only as markdown, raw HTML off. FO writes nothing to
   Leeboard itself (decision 14). A missing `lb` shows one dim "not installed —
@@ -513,9 +514,10 @@ decisions.
     - **Caps (defaults):** 8 slots (`FUNKYOCTOPUS_MAX_CHATS`), at most 4
       running Claude processes (`FUNKYOCTOPUS_MAX_CLAUDE_RUNNING`).
 14. **FO consumes Leeboard read-only.** FO reads `lb project list --json` (the
-    project registry) and `lb brief` / `show` / `review --peek` / `list`
+    project registry) and `lb brief` / `show` / `review` (never `--mark-seen`) / `list`
     (including all active holds). It writes no Leeboard entries and stores
-    nothing itself (non-goal 7). It injects nothing into sessions: agents run
+    nothing itself (non-goal 7). One write is agreed (owner, 2026-12-29) and not built yet:
+    `lb project add`, only on the owner's click (T14, T15). It injects nothing into sessions: agents run
     `lb brief` from their own global instructions. `lb list --session` /
     `--harness` are author filters, so FO never passes itself as either.
 15. **Ports off the common dev defaults.** Service 14787, dev sidecar 14788,

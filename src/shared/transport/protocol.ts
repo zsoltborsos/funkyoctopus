@@ -833,7 +833,7 @@ export interface LeeboardReviewRow {
   status: string;
 }
 
-/** `lb review --peek --json`: what changed since the owner last reviewed. Reading it marks nothing seen. */
+/** `lb review --json`: what changed since the owner last marked the digest seen. Reading it marks nothing seen. */
 export interface LeeboardReview {
   new: LeeboardReviewRow[];
   changed: LeeboardReviewRow[];

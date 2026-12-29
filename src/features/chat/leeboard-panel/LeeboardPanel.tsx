@@ -127,7 +127,15 @@ export function LeeboardPanel() {
             {reading ? (
               <EntryView id={reading} onBack={() => setReading(null)} />
             ) : shown.id === 'digest' ? (
-              <DigestTab review={review} error={reviewError} loading={loading} takeIt={takeIt} onOpen={setReading} />
+              <div className="flex flex-col gap-4">
+                {takeIt.error && (
+                  <p role="alert" className="font-mono text-xs text-danger">
+                    could not open review — {takeIt.error}
+                  </p>
+                )}
+                <DigestTab review={review} error={reviewError} loading={loading} takeIt={takeIt} onOpen={setReading} />
+                {!reviewError?.unavailable && <Housekeeping takeIt={takeIt} />}
+              </div>
             ) : shown.id === 'holds' && displayedHolds !== null ? (
               <div className="flex flex-col gap-4">
                 {brief ? <Context brief={brief} /> : (
@@ -633,7 +641,7 @@ function DigestTab({
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-start gap-3">
         <p className="min-w-0 flex-1 font-mono text-xs text-muted">
-          Since the owner last ran <code>lb review</code>. Peek only: reading it here marks nothing seen.
+          Since you last marked the digest seen. Peek only: reading it here marks nothing seen.
           {' '}The agent marks it seen only when you say so.
         </p>
         {!loading && !error && counts.new + counts.changed + counts.closed > 0 && (
@@ -647,11 +655,6 @@ function DigestTab({
           </div>
         )}
       </div>
-      {takeIt.error && (
-        <p role="alert" className="font-mono text-xs text-danger">
-          could not open review — {takeIt.error}
-        </p>
-      )}
       {groups.every(([, rows]) => rows.length === 0) ? (
         <Dim>Nothing new since the last review.</Dim>
       ) : (
@@ -678,6 +681,26 @@ function DigestTab({
         )
       )}
     </div>
+  );
+}
+
+/** A pass over the whole store, offered whatever the digest says: old entries never show up as changes. */
+function Housekeeping({ takeIt }: { takeIt: UseTakeIt }) {
+  return (
+    <section className="flex flex-wrap items-start gap-3 border-t border-border pt-4">
+      <p className="min-w-0 flex-1 font-mono text-xs text-muted">
+        Housekeeping covers every active entry, not only what changed: stale, duplicated or finished ones.
+        {' '}The agent changes nothing until you agree.
+      </p>
+      <div className="shrink-0">
+        <OpenTabMenu
+          label="housekeeping"
+          disabled={takeIt.pending !== null || takeIt.waiting}
+          pending={takeIt.pending === 'housekeeping'}
+          onPick={takeIt.housekeep}
+        />
+      </div>
+    </section>
   );
 }
 

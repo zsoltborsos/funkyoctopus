@@ -1,6 +1,6 @@
 # FunkyOctopus — Confirmed Tasks
 <!-- state-files: 1 -->
-Next free ID: T14
+Next free ID: T16
 
 Only current, evidence-backed work belongs here. Remove completed tasks rather
 than preserving a progress history. Later tranches are headlines; their slices
@@ -82,6 +82,34 @@ RunLog.
 - `test-scout-grid-idle-clock-first-minute`: the one-minute clock test also passes with a five-minute clock.
 
 **Acceptance:** all three are merged, and each test fails when its fault is put in on purpose.
+
+## T14 — Create a new project from FO
+- Status: next
+- Updated: 2026-12-29
+- Summary: Start a new project in FO: a folder, a git repo and a Leeboard registration in one step.
+
+**Evidence:** asked for by the owner on 2026-12-29. A project starts in a terminal today, and
+Leeboard and Helmraiser only see it after `lb project add`. Helmraiser has no registry of its own:
+it takes any git repo with at least one commit, and FO's Helmraiser project list is Leeboard's.
+
+**Acceptance:** a form takes a name and one of the configured project roots. FO creates the folder,
+runs `git init`, adds a `.gitignore` (with `.helmraiser/`), a README and starter `TASKS.md`,
+`CURRENT_STATE.md` and `AGENTS.md`, makes the first commit, and registers it with `lb project add`,
+with no remote. The new project is then selectable. An existing folder or a name Leeboard already
+uses is refused before anything is written, and a failure part-way says what was left behind.
+
+## T15 — Find and register unregistered projects
+- Status: next
+- Updated: 2026-12-29
+- Summary: List folders in the project roots that Leeboard does not know, and register the ones ticked.
+
+**Evidence:** asked for by the owner on 2026-12-29. The selector lists such folders, but nothing in
+FO registers them, so they are missing from its Helmraiser project list.
+
+**Acceptance:** a scan lists git repos and plain folders that match no registered path (every listed
+path counts, not only the first). Nothing is written until the owner ticks and confirms. A repo is
+only registered; a plain folder first gets `git init` and a commit of a `.gitignore` alone. A name
+already in use must be changed first, because `lb project add` would merge the two projects.
 
 ## Later (headlines only)
 

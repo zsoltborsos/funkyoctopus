@@ -31,7 +31,7 @@ export class LeeboardClient {
     return this.transport.call('leeboard.show', { id });
   }
 
-  /** The owner digest, peeked: reading it marks nothing seen. */
+  /** The owner digest: reading it marks nothing seen. */
   review(): Promise<LeeboardReviewResult> {
     return this.transport.call('leeboard.review', {});
   }

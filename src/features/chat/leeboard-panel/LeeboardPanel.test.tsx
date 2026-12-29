@@ -8,6 +8,7 @@ import { ShellContext } from '@core/shell/shell-context.ts';
 import { ShellProvider } from '@core/shell/ShellProvider.tsx';
 import { useShell } from '@core/shell/useShell.ts';
 import type { ShellState } from '@core/shell/shell.types.ts';
+import { UNAVAILABLE_CODES } from '@shared/transport/errors.ts';
 import type {
   EngineKind,
   LeeboardAskedResult,
@@ -29,7 +30,7 @@ import { HandOffSink } from '../HandOffSink.tsx';
 import { PROMPT_HAND_OFF, PromptHandOff } from '../prompt-hand-off.service.ts';
 import { LEEBOARD, type LeeboardClient } from './leeboard.client.ts';
 import { LeeboardPanel } from './LeeboardPanel.tsx';
-import { reviewPrompt } from './take-prompt.ts';
+import { housekeepingPrompt, reviewPrompt } from './take-prompt.ts';
 
 const entry = (id: string, title: string, extra: Partial<LeeboardEntry> = {}): LeeboardEntry => ({
   id,
@@ -389,6 +390,41 @@ describe('LeeboardPanel: content', () => {
     await open('Digest');
     expect(await within(pane()).findByText('Nothing new since the last review.')).toBeInTheDocument();
     expect(within(pane()).queryByRole('button', { name: /review with an agent/ })).toBeNull();
+  });
+
+  it.each([
+    ['the digest is empty', NO_REVIEW],
+    ['the digest could not be read', { review: null, error: { code: 'leeboard_failed', message: 'lb review exited 1' } }],
+  ] as [string, LeeboardReviewResult][])('offers housekeeping when %s, in a global tab, focused and unsent', async (_when, review) => {
+    const { open, pane, tabs, composed, send } = mount(undefined, review);
+    await open('Digest');
+    await userEvent.click(await within(pane()).findByRole('button', { name: 'housekeeping ▾' }));
+    await userEvent.click(within(pane()).getByRole('menuitem', { name: /Claude tab/ }));
+    await waitFor(() => expect(composed).toEqual([
+      { text: housekeepingPrompt(), chatId: 'n1', options: { focus: true, append: true } },
+    ]));
+    expect(tabs.create.mock.calls).toEqual([['claude-code', null]]);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('marks only the housekeeping action as opening, and holds the digest review meanwhile', async () => {
+    const { promise, resolve } = deferred<string>();
+    const { open, pane, tabs } = mount(undefined, DIGEST);
+    tabs.create.mockReturnValueOnce(promise);
+    await open('Digest');
+    await userEvent.click(await within(pane()).findByRole('button', { name: 'housekeeping ▾' }));
+    await userEvent.click(within(pane()).getByRole('menuitem', { name: /pi tab/ }));
+    expect(within(pane()).getByRole('button', { name: 'opening…' })).toBeDisabled();
+    expect(within(pane()).getByRole('button', { name: 'review with an agent ▾' })).toBeDisabled();
+    await act(() => { resolve('n1'); return promise; });
+    expect(within(pane()).getByRole('button', { name: 'housekeeping ▾' })).toBeEnabled();
+  });
+
+  it('offers no housekeeping when Leeboard is not installed', async () => {
+    const { open, pane } = mount(undefined, { review: null, error: { code: UNAVAILABLE_CODES.leeboard, message: 'lb was not found on PATH' } });
+    await open('Digest');
+    expect(await within(pane()).findByText(/not installed/)).toBeInTheDocument();
+    expect(within(pane()).queryByRole('button', { name: /housekeeping/ })).toBeNull();
   });
 
   it('offers no review action while initially reading the digest', async () => {

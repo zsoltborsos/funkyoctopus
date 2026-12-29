@@ -4,12 +4,12 @@ import type { EngineKind, LeeboardEntry } from '@shared/transport/protocol.ts';
 import { CHAT_SESSIONS } from '../chat-sessions.service.ts';
 import { PROMPT_HAND_OFF, type HandOffTarget } from '../prompt-hand-off.service.ts';
 import { LEEBOARD } from './leeboard.client.ts';
-import { reviewPrompt, takePrompt } from './take-prompt.ts';
+import { housekeepingPrompt, reviewPrompt, takePrompt } from './take-prompt.ts';
 
 export interface UseTakeIt {
   /** This panel's tab. */
   chatId: string;
-  /** The entry id or 'digest' being routed; one action at a time. */
+  /** The entry id, 'digest' or 'housekeeping' being routed; one action at a time. */
   pending: string | null;
   /** Another hand-off holds the window's review lock: every route waits. */
   waiting: boolean;
@@ -22,6 +22,8 @@ export interface UseTakeIt {
   openTab: (entry: LeeboardEntry, project: string, folder: string, kind: EngineKind) => boolean;
   /** Open a global tab for an owner digest review, and prefill its composer; true when admitted. */
   reviewDigest: (counts: { new: number; changed: number; closed: number }, kind: EngineKind) => boolean;
+  /** Open a global tab for a pass over the whole store, and prefill its composer; true when admitted. */
+  housekeep: (kind: EngineKind) => boolean;
 }
 
 /**
@@ -78,20 +80,21 @@ export function useTakeIt(): UseTakeIt {
     return admitted;
   };
 
-  const reviewDigest: UseTakeIt['reviewDigest'] = (counts, kind) => {
+  /** A new global tab with `prompt` in its composer, for work on the store rather than on one entry. */
+  const openGlobal = (name: 'digest' | 'housekeeping', prompt: string, kind: EngineKind): boolean => {
     if (pending || handOff.busy()) return false;
-    const mine = Symbol('digest');
+    const mine = Symbol(name);
     let admitted = false;
     void (async () => {
       try {
         const outcome = await handOff.handOff({
           to: { create: { kind, root: null } },
-          prompt: reviewPrompt(counts),
+          prompt,
           focus: true,
           onAdmitted: () => {
             admitted = true;
             action.current = mine;
-            setPending('digest');
+            setPending(name);
             setError(null);
           },
         });
@@ -113,7 +116,8 @@ export function useTakeIt(): UseTakeIt {
     pending,
     waiting,
     error,
-    reviewDigest,
+    reviewDigest: (counts, kind) => openGlobal('digest', reviewPrompt(counts), kind),
+    housekeep: (kind) => openGlobal('housekeeping', housekeepingPrompt(), kind),
     take: (entry) => route(entry, { tab: leeboard.chatId }),
     goTo: (entry, chatId) => route(entry, { show: chatId }),
     openTab: (entry, _project, folder, kind) =>
