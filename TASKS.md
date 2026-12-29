@@ -69,12 +69,13 @@ cost and reworks through `show --json` / `log --json` and the existing
 RunLog.
 
 ## T17 — Keep chat shortcuts out of the switcher
-- Status: waiting
+- Status: doing
 - Updated: 2026-12-29
 - Summary: With the Ctrl+K switcher open, chat shortcuts still act on the page behind it.
 
 **Evidence:** reproduced 2026-12-29: Alt+N, Alt+T and Alt+1 pressed in the switcher's filter reach
 the window's listeners unhandled. The project dialog had the same gap until `49ed0cf`.
+Helmraiser task `switcher-owns-keyboard-shortcuts`.
 
 **Acceptance:** none of them acts while the switcher is open, Ctrl+K still closes it, all work again
 once it closes, and the new tests fail without the fix.
