@@ -206,6 +206,10 @@ function SwitcherDialog({ onClose }: { onClose: () => void }) {
         aria-modal="true"
         aria-label="Switcher"
         onKeyDown={onKeyDown}
+        onMouseDown={(e) => {
+          // The filter is the only focus stop. Keep panel clicks from blurring it.
+          if (e.target !== input.current) e.preventDefault();
+        }}
         className="relative flex max-h-[70vh] w-[36rem] max-w-full flex-col rounded border border-border bg-surface font-mono text-xs shadow-glow-accent"
       >
         <input
@@ -235,13 +239,7 @@ function SwitcherDialog({ onClose }: { onClose: () => void }) {
           </p>
         )}
         <div className="min-h-0 flex-1 overflow-y-auto p-1">
-          {/* Keep the press from taking focus off the filter. */}
-          <div
-            id={listId}
-            role="listbox"
-            aria-label="Views, chat tabs and stored chats"
-            onMouseDown={(e) => e.preventDefault()}
-          >
+          <div id={listId} role="listbox" aria-label="Views, chat tabs and stored chats">
             {groups.map((group) => (
               <div key={group.key} role="group" aria-labelledby={`${listId}-${group.key}`}>
                 <div

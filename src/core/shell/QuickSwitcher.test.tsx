@@ -331,6 +331,25 @@ describe('QuickSwitcher', () => {
     }
   });
 
+  it('keeps Alt+T inside the switcher after clicking its keyboard hints', async () => {
+    const { user } = setup();
+    await user.keyboard(CTRL_K);
+    await user.click(screen.getByText('↑↓ move · Enter jump · Esc close'));
+    expect(dialog()).toBeInTheDocument();
+
+    const onWindowKeyDown = vi.fn<(event: KeyboardEvent) => void>();
+    window.addEventListener('keydown', onWindowKeyDown);
+    try {
+      await user.keyboard('[AltLeft>][KeyT][/AltLeft]');
+      expect(onWindowKeyDown).not.toHaveBeenCalledWith(
+        expect.objectContaining({ code: 'KeyT', altKey: true }),
+      );
+      expect(screen.getByRole('combobox')).toHaveFocus();
+    } finally {
+      window.removeEventListener('keydown', onWindowKeyDown);
+    }
+  });
+
   it('closes on Esc and puts focus back where it was, without the chat view hearing the Esc', async () => {
     const { user } = setup();
     const composer = screen.getByLabelText('composer');
