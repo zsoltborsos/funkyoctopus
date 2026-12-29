@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { useService } from '@core/container/useService.ts';
-import { humaneError } from '@core/transport/humane-error.ts';
+import { humaneError, type HumaneError } from '@core/transport/humane-error.ts';
+import { NotInstalled } from '@core/transport/NotInstalled.tsx';
 import { CHAT_ORCHESTRATOR } from '@features/chat/chat-orchestrator.client.ts';
 import type { ProjectCandidate, ProjectOption, ProjectScan } from '@shared/transport/protocol.ts';
 
@@ -26,15 +27,15 @@ export function ProjectSetupDialog({ mode, onClose, onCreated, onRegistered }: {
 }) {
   const orchestrator = useService(CHAT_ORCHESTRATOR);
   const [scan, setScan] = useState<ProjectScan | null>(null);
-  const [scanError, setScanError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [scanError, setScanError] = useState<HumaneError | null>(null);
+  const [busy, setBusyState] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let live = true;
     void orchestrator.scanProjects().then(
       (found) => live && setScan(found),
-      (error: unknown) => live && setScanError(reason(error, 'could not read the project folders')),
+      (error: unknown) => live && setScanError(humaneError(error, 'could not read the project folders')),
     );
     return () => {
       live = false;
@@ -49,6 +50,13 @@ export function ProjectSetupDialog({ mode, onClose, onCreated, onRegistered }: {
       if (before instanceof HTMLElement) before.focus();
     };
   }, []);
+
+  // Working disables the focused control, which would drop focus to the page
+  // behind: Esc there stops a running chat turn.
+  const setBusy = (next: boolean) => {
+    if (next) panel.current?.focus();
+    setBusyState(next);
+  };
 
   const close = () => {
     if (!busy) onClose();
@@ -71,7 +79,15 @@ export function ProjectSetupDialog({ mode, onClose, onCreated, onRegistered }: {
   const title = mode === 'create' ? 'New project' : 'Find projects';
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center px-4 pt-[12vh]">
-      <div aria-hidden="true" onMouseDown={close} className="absolute inset-0 bg-bg/70" />
+      {/* Keeping the default stops the press taking focus out of the dialog. */}
+      <div
+        aria-hidden="true"
+        onMouseDown={(event) => {
+          event.preventDefault();
+          close();
+        }}
+        className="absolute inset-0 bg-bg/70"
+      />
       <div
         ref={panel}
         role="dialog"
@@ -87,17 +103,17 @@ export function ProjectSetupDialog({ mode, onClose, onCreated, onRegistered }: {
             ✕
           </button>
         </header>
-        <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-4">
-          {scanError ? (
-            <p role="alert" className="break-words text-danger">{scanError}</p>
-          ) : !scan ? (
-            <Note>reading the project folders…</Note>
-          ) : mode === 'create' ? (
-            <CreateForm roots={scan.roots} busy={busy} setBusy={setBusy} onCancel={close} onCreated={onCreated} />
-          ) : (
-            <FindList candidates={scan.candidates} busy={busy} setBusy={setBusy} onCancel={close} onRegistered={onRegistered} />
-          )}
-        </div>
+        {scanError?.unavailable ? (
+          <div className="p-4"><NotInstalled tool="leeboard" /></div>
+        ) : scanError ? (
+          <p role="alert" className="break-words p-4 text-danger">{scanError.message}</p>
+        ) : !scan ? (
+          <div className="p-4"><Note>reading the project folders…</Note></div>
+        ) : mode === 'create' ? (
+          <CreateForm roots={scan.roots} busy={busy} setBusy={setBusy} onCancel={close} onCreated={onCreated} />
+        ) : (
+          <FindList candidates={scan.candidates} busy={busy} setBusy={setBusy} onCancel={close} onRegistered={onRegistered} />
+        )}
       </div>
     </div>
   );
@@ -118,8 +134,19 @@ function CreateForm({ roots, busy, setBusy, onCancel, onCreated }: {
   const [name, setName] = useState('');
   const [root, setRoot] = useState(roots[0] ?? '');
   const [error, setError] = useState<string | null>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
+  // A refusal is nearly always about the name: back to it, ready to change.
+  useEffect(() => {
+    if (error) nameInput.current?.focus();
+  }, [error]);
 
-  if (roots.length === 0) return <Note>No project root exists. Set FUNKYOCTOPUS_PROJECT_ROOTS to the folder your projects live in.</Note>;
+  if (roots.length === 0) {
+    return (
+      <div className="p-4">
+        <Note>No project root exists. Set FUNKYOCTOPUS_PROJECT_ROOTS to the folder your projects live in.</Note>
+      </div>
+    );
+  }
 
   const create = async () => {
     setBusy(true);
@@ -136,7 +163,7 @@ function CreateForm({ roots, busy, setBusy, onCancel, onCreated }: {
 
   return (
     <form
-      className="flex flex-col gap-4"
+      className="flex min-h-0 flex-col gap-4 overflow-y-auto p-4"
       onSubmit={(event) => {
         event.preventDefault();
         if (!busy && name.trim()) void create();
@@ -145,6 +172,7 @@ function CreateForm({ roots, busy, setBusy, onCancel, onCreated }: {
       <label className="flex flex-col gap-1 text-xs text-muted">
         NAME
         <input
+          ref={nameInput}
           autoFocus
           value={name}
           disabled={busy}
@@ -159,7 +187,10 @@ function CreateForm({ roots, busy, setBusy, onCancel, onCreated }: {
       </label>
       <label className="flex flex-col gap-1 text-xs text-muted">
         IN
-        <select value={root} disabled={busy} onChange={(event) => setRoot(event.target.value)} className={`${FIELD} text-sm`}>
+        <select value={root} disabled={busy} onChange={(event) => {
+            setRoot(event.target.value);
+            setError(null);
+          }} className={`${FIELD} text-sm`}>
           {roots.map((path) => (
             <option key={path} value={path}>{path}</option>
           ))}
@@ -197,6 +228,7 @@ function FindList({ candidates, busy, setBusy, onCancel, onRegistered }: {
     setRows((current) => current.map((row) => (row.path === path ? { ...row, ...patch } : row)));
 
   const ticked = rows.filter((row) => row.ticked);
+  const failed = rows.filter((row) => row.error).length;
   const committed = ticked.filter((row) => row.kind !== 'repo').length;
 
   const register = async () => {
@@ -225,63 +257,69 @@ function FindList({ candidates, busy, setBusy, onCancel, onRegistered }: {
 
   return (
     <>
-      {done.length > 0 && <p role="status" className="break-words text-ok">registered {done.join(', ')}</p>}
-      {rows.length === 0 ? (
-        <Note>{done.length > 0 ? 'Nothing else to register.' : 'Every folder in the project roots is already registered.'}</Note>
-      ) : (
-        <Note>
-          Not registered with Leeboard, so missing from Helmraiser&apos;s project list. Tick the ones that are projects; change a
-          name before registering if you like.
-        </Note>
-      )}
-      {groups.map((group) => (
-        <section key={group.title} aria-label={group.title} className="flex flex-col gap-1.5">
-          <h3 className="text-xs uppercase tracking-widest text-accent">
-            {group.title} <span className="text-muted">{group.rows.length}</span>
-          </h3>
-          <ul className="flex flex-col gap-1.5">
-            {group.rows.map((row) => (
-              <li key={row.path} className="flex flex-col gap-1 rounded border border-border px-3 py-2">
-                <div className="flex items-center gap-3">
-                  <input
-                    type="checkbox"
-                    aria-label={`Register ${row.path}`}
-                    checked={row.ticked}
-                    disabled={busy}
-                    onChange={(event) => change(row.path, { ticked: event.target.checked })}
-                    className="shrink-0 accent-accent"
-                  />
-                  <input
-                    aria-label={`Name for ${row.path}`}
-                    value={row.name}
-                    disabled={busy}
-                    autoComplete="off"
-                    spellCheck={false}
-                    onChange={(event) => change(row.path, { name: event.target.value, error: null })}
-                    className={`${FIELD} w-56 shrink-0`}
-                  />
-                  <span className="min-w-0 flex-1 truncate text-xs text-muted" title={row.path}>{row.path}</span>
-                </div>
-                {row.kind === 'empty-repo' && <Note>no commit yet: gets one with only a .gitignore</Note>}
-                {row.error && <p role="alert" className="break-words text-xs text-danger">{row.error}</p>}
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
-      {committed > 0 && (
-        <p className="text-xs text-attention">
-          {committed} of these {committed === 1 ? 'has' : 'have'} no commit yet: registering makes a git repo if needed and commits only a
-          .gitignore. Your other files stay uncommitted.
-        </p>
-      )}
-      <div className="flex gap-2">
-        {rows.length > 0 && (
-          <button type="button" disabled={busy || ticked.length === 0} onClick={() => void register()} className={PRIMARY}>
-            {busy ? 'REGISTERING…' : `REGISTER ${ticked.length}`}
-          </button>
+      <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-4">
+        {rows.length === 0 ? (
+          <Note>{done.length > 0 ? 'Nothing else to register.' : 'Every folder in the project roots is already registered.'}</Note>
+        ) : (
+          <Note>
+            Not registered with Leeboard, so missing from Helmraiser&apos;s project list. Tick the ones that are projects; change a
+            name before registering if you like.
+          </Note>
         )}
-        <button type="button" disabled={busy} onClick={onCancel} className={SECONDARY}>CLOSE</button>
+        {groups.map((group) => (
+          <section key={group.title} aria-label={group.title} className="flex flex-col gap-1.5">
+            <h3 className="text-xs uppercase tracking-widest text-accent">
+              {group.title} <span className="text-muted">{group.rows.length}</span>
+            </h3>
+            <ul className="flex flex-col gap-1.5">
+              {group.rows.map((row) => (
+                <li key={row.path} className="flex flex-col gap-1 rounded border border-border px-3 py-2">
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="checkbox"
+                      aria-label={`Register ${row.path}`}
+                      checked={row.ticked}
+                      disabled={busy}
+                      onChange={(event) => change(row.path, { ticked: event.target.checked })}
+                      className="shrink-0 accent-accent"
+                    />
+                    <input
+                      aria-label={`Name for ${row.path}`}
+                      value={row.name}
+                      disabled={busy}
+                      autoComplete="off"
+                      spellCheck={false}
+                      onChange={(event) => change(row.path, { name: event.target.value, error: null })}
+                      className={`${FIELD} w-56 shrink-0`}
+                    />
+                    <span className="min-w-0 flex-1 truncate text-xs text-muted" title={row.path}>{row.path}</span>
+                  </div>
+                  {row.kind === 'empty-repo' && <Note>no commit yet: gets one with only a .gitignore</Note>}
+                  {row.error && <p role="alert" className="break-words text-xs text-danger">{row.error}</p>}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+      {/* Outside the scrolling list, so a long one never hides the result, the warning or the buttons. */}
+      <div role="group" aria-label="Actions" className="flex flex-col gap-3 border-t border-border p-4">
+        {done.length > 0 && <p role="status" className="break-words text-ok">registered {done.join(', ')}</p>}
+        {failed > 0 && <p className="text-xs text-danger">{failed} not registered: see why in the list.</p>}
+        {committed > 0 && (
+          <p className="text-xs text-attention">
+            {committed} of these {committed === 1 ? 'has' : 'have'} no commit yet: registering makes a git repo if needed and commits only a
+            .gitignore. Your other files stay uncommitted.
+          </p>
+        )}
+        <div className="flex gap-2">
+          {rows.length > 0 && (
+            <button type="button" disabled={busy || ticked.length === 0} onClick={() => void register()} className={PRIMARY}>
+              {busy ? 'REGISTERING…' : `REGISTER ${ticked.length}`}
+            </button>
+          )}
+          <button type="button" disabled={busy} onClick={onCancel} className={SECONDARY}>CLOSE</button>
+        </div>
       </div>
     </>
   );

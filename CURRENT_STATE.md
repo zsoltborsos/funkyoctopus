@@ -1,6 +1,6 @@
 # FunkyOctopus — Current State
 <!-- state-files: 1 -->
-As of: 2026-12-24 (main @ de5a9b1)
+As of: 2026-12-29 (main @ 2671b9b, plus project setup)
 
 Measured present truth: what is built, how it runs, how it is verified, what
 is missing, and the decisions in force. Each measured claim carries its own date;
@@ -238,8 +238,8 @@ table method is unregistered. Results are not checked at runtime.
   - the `lb review` digest, with `review with an agent ▾`, and `housekeeping ▾` for a
     pass over the whole store. Both open a global tab with an unsent prompt.
 
-  Entries open read-only as markdown, raw HTML off. FO writes nothing to
-  Leeboard itself (decision 14). A missing `lb` shows one dim "not installed —
+  Entries open read-only as markdown, raw HTML off. The panel writes nothing to
+  Leeboard (decision 14). A missing `lb` shows one dim "not installed —
   FunkyOctopus works without it" line with a link.
 - **Helmraiser** (`src/features/jobs/`) — a `queue | dashboard` switch.
   - Queue view: a "LAST 24H" headline strip; a running intake or preflight check as
@@ -386,7 +386,8 @@ Operations
 - Any local process, under any user account, can drive the sidecar: the
   WebSocket's Origin guard admits a connection with no Origin header (how
   `fo` connects; Node's WebSocket sends none), and there is no token
-  (`server/src/transport/server.ts`, `originGuard`; `SECURITY.md`).
+  (`server/src/transport/server.ts`, `originGuard`; `SECURITY.md`). That includes creating
+  and registering projects, inside the configured project roots only.
 - `npm run deploy` writes the unit's `PATH` and Node from the deploying
   shell, so the service inherits that shell's toolchain.
 - The sidecar takes no lock at boot, so it can start mid-promotion; stopping

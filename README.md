@@ -43,7 +43,11 @@ login, not for network exposure), runs on Linux, and is shared as-is.
   (kept in your browser's local storage).
 - **Leeboard panel.** A side panel on the chat view: the inbox of requests and
   handoffs for this tab and project, every active hold across projects, and
-  the review digest. Read-only: FunkyOctopus writes nothing to Leeboard.
+  the review digest. Read-only: the panel writes nothing to Leeboard, and its
+  review and housekeeping buttons only draft a prompt for an agent.
+- **Project setup.** From the folder selector, create a project (folder, git
+  repo, starter files) or find folders in your project roots that Leeboard does
+  not know, and register the ones you tick. Needs Leeboard.
 - **Helmraiser view and dashboard.** A queue of running, awaiting-approval,
   queued and failed runs with approve, reject, rework, retry and abort, and
   scouting per project; and a dashboard (24h, 7d, 30d) of health, provider

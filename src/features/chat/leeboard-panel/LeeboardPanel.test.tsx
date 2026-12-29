@@ -369,7 +369,7 @@ describe('LeeboardPanel: content', () => {
     await open('Digest');
     await userEvent.click(await within(pane()).findByRole('button', { name: 'review with an agent ▾' }));
     await userEvent.click(within(pane()).getByRole('menuitem', { name: /Claude tab/ }));
-    expect(await within(pane()).findByRole('alert')).toHaveTextContent('could not open review — tab limit reached');
+    expect(await within(pane()).findByRole('alert')).toHaveTextContent('could not open the tab — tab limit reached');
     expect(composed).toEqual([]);
     expect(send).not.toHaveBeenCalled();
     const { promise, resolve } = deferred<string>();
@@ -844,7 +844,7 @@ describe('LeeboardPanel: take it (T3 L5)', () => {
     await open('Digest');
     await userEvent.click(await within(pane()).findByRole('button', { name: 'review with an agent ▾' }));
     await userEvent.click(within(pane()).getByRole('menuitem', { name: /Claude tab/ }));
-    expect(await within(pane()).findByRole('alert')).toHaveTextContent('could not open review — tab limit reached');
+    expect(await within(pane()).findByRole('alert')).toHaveTextContent('could not open the tab — tab limit reached');
     vi.spyOn(handOff, 'busy').mockReturnValue(false);
     vi.spyOn(handOff, 'handOff').mockResolvedValue('busy');
     await open('Inbox');

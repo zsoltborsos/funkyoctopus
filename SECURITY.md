@@ -52,13 +52,16 @@ points below are where its security lives.
   `notify-send`, all found on your `PATH`.
 - **What it reads.** pi's session files and sign-ins under `~/.pi/agent`,
   Claude Code's transcripts through the SDK, Leeboard only through the `lb`
-  CLI (FO writes no entries), and Helmraiser run plans and reviews under
+  CLI, and Helmraiser run plans and reviews under
   `~/.helmraiser` (or `HELMRAISER_DATA_DIR`), besides the `helmraiser --json`
   CLI.
 - **What it writes.** `~/.funkyoctopus/` (the Vault and `config.env`), its
   state under `~/.local/state/funkyoctopus/`, and, with `npm run
   service:install`, a deployed copy under `~/.local/share/funkyoctopus/app`
-  plus a systemd user unit. Chat transcripts stay in each engine's own store.
+  plus a systemd user unit. When you create or register a project: a folder
+  with starter files and a git commit under `FUNKYOCTOPUS_PROJECT_ROOTS`, and
+  that project's registration through `lb project add`. It writes no Leeboard
+  entries. Chat transcripts stay in each engine's own store.
 
 ## Scope
 

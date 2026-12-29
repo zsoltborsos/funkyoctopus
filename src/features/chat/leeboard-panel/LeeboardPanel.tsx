@@ -130,7 +130,7 @@ export function LeeboardPanel() {
               <div className="flex flex-col gap-4">
                 {takeIt.error && (
                   <p role="alert" className="font-mono text-xs text-danger">
-                    could not open review — {takeIt.error}
+                    could not open the tab — {takeIt.error}
                   </p>
                 )}
                 <DigestTab review={review} error={reviewError} loading={loading} takeIt={takeIt} onOpen={setReading} />

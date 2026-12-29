@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { Container } from '@core/container/container.ts';
 import { ContainerProvider } from '@core/container/ContainerContext.tsx';
+import { UNAVAILABLE_CODES, WireCallError } from '@shared/transport/errors.ts';
 import type { ProjectOption, ProjectScan } from '@shared/transport/protocol.ts';
 import { CHAT_ORCHESTRATOR, type ChatOrchestrator } from '@features/chat/chat-orchestrator.client.ts';
 import { TAB_IDENTITY } from '@features/chat/tab-identity.ts';
@@ -61,6 +62,7 @@ describe('New project', () => {
     await userEvent.type(await dialog.findByLabelText('NAME'), 'robot{Enter}');
     expect(await dialog.findByRole('alert')).toHaveTextContent('Leeboard already has a project named robot');
     expect(dialog.getByLabelText('NAME')).toHaveValue('robot');
+    expect(dialog.getByLabelText('NAME')).toHaveFocus();
     expect(move).not.toHaveBeenCalled();
   });
 
@@ -69,9 +71,20 @@ describe('New project', () => {
     createProject.mockReturnValueOnce(new Promise(() => undefined));
     await userEvent.type(await dialog.findByLabelText('NAME'), 'slow{Enter}');
     expect(dialog.getByRole('button', { name: 'CREATING…' })).toBeDisabled();
-    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    // Focus stays inside, or Esc would reach the chat view and stop a running turn.
+    expect(screen.getByRole('dialog')).toHaveFocus();
+    expect(fireEvent.keyDown(document.activeElement!, { key: 'Escape' })).toBe(false);
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(createProject).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops a refusal once the folder it was about changes', async () => {
+    const { dialog, createProject } = await open('New project…');
+    createProject.mockRejectedValueOnce(new Error('/home/you/projects/robot already exists'));
+    await userEvent.type(await dialog.findByLabelText('NAME'), 'robot{Enter}');
+    await dialog.findByRole('alert');
+    await userEvent.selectOptions(dialog.getByLabelText('IN'), '/home/you/work');
+    expect(dialog.queryByRole('alert')).toBeNull();
   });
 });
 
@@ -98,6 +111,7 @@ describe('Find projects', () => {
     await userEvent.type(name, 'my-notes');
     const before = discoverProjects.mock.calls.length;
     await userEvent.click(dialog.getByRole('button', { name: 'REGISTER 2' }));
+    expect(screen.getByRole('dialog')).toHaveFocus();
     expect(await dialog.findByRole('status')).toHaveTextContent('registered my-notes');
     expect(registerProject.mock.calls).toEqual([['/home/you/projects/robot', 'robot'], ['/home/you/projects/notes', 'my-notes']]);
     expect(dialog.getByRole('alert')).toHaveTextContent('already has a project named robot');
@@ -116,6 +130,21 @@ describe('Find projects', () => {
   it('shows why a scan failed', async () => {
     const { dialog } = await open('Find projects to register…', () => Promise.reject(new Error('lb project list failed: lb: broken')));
     expect(await dialog.findByRole('alert')).toHaveTextContent('lb project list failed: lb: broken');
+  });
+
+  it('keeps the actions and the commit warning outside the scrolling list', async () => {
+    const { dialog } = await open('Find projects to register…');
+    await userEvent.click(await dialog.findByLabelText('Register /home/you/projects/notes'));
+    const footer = within(dialog.getByRole('group', { name: 'Actions' }));
+    expect(footer.getByRole('button', { name: 'REGISTER 1' })).toBeEnabled();
+    expect(footer.getByText(/commits only a/)).toBeInTheDocument();
+    expect(footer.queryByRole('checkbox')).toBeNull();
+  });
+
+  it('says dimly that Leeboard is not installed, not as a fault', async () => {
+    const { dialog } = await open('Find projects to register…', () => Promise.reject(new WireCallError('lb was not found on PATH', UNAVAILABLE_CODES.leeboard)));
+    expect(await dialog.findByText(/Leeboard is not installed/)).toBeInTheDocument();
+    expect(dialog.queryByRole('alert')).toBeNull();
   });
 
   it('closes on Escape without stopping a chat turn', async () => {

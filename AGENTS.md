@@ -25,7 +25,7 @@ raise it.
 - `server/src/` — Node sidecar (Fastify + WebSocket): `transport/`, `seams/`
   (method registration), `pi/` (embedded pi session lifecycle), `claude-code/`
   (the Claude Code chat engine, decision 12), `leeboard/` (the `lb` runner and
-  read-only reads), `helmraiser/`, `security/` (Vault + approvals), `upkeep/`
+  reads), `helmraiser/`, `security/` (Vault + approvals), `upkeep/`
   (embedded-SDK drift detection + status chip, embedded-state readers, global
   `pi update --extensions`/`--models`), `search/` (chat search over pi session files), `cli/`
   (the `fo` command-line client over the sidecar WebSocket), `projects/`,
