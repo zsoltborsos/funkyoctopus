@@ -1,6 +1,6 @@
 # FunkyOctopus — Confirmed Tasks
 <!-- state-files: 1 -->
-Next free ID: T16
+Next free ID: T17
 
 Only current, evidence-backed work belongs here. Remove completed tasks rather
 than preserving a progress history. Later tranches are headlines; their slices
@@ -67,6 +67,17 @@ there is no way to find an older or landed run from FO.
 **Acceptance:** find any past run, then open its timeline, verify, review,
 cost and reworks through `show --json` / `log --json` and the existing
 RunLog.
+
+## T16 — Keep chat shortcuts out of the project dialog
+- Status: doing
+- Updated: 2026-12-29
+- Summary: With the New project or Find projects dialog open, chat shortcuts still act on the page behind it.
+
+**Evidence:** reproduced 2026-12-29: Alt+N, Alt+T, Alt+1 and Ctrl+K pressed inside the dialog all
+reach the window's listeners. Helmraiser task `project-setup-owns-keyboard-shortcuts`.
+
+**Acceptance:** none of them acts while the dialog is open, all work again once it closes, and the
+new tests fail without the fix.
 
 ## Later (headlines only)
 
