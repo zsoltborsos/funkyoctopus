@@ -389,15 +389,36 @@ describe('ChatView: per-tab composer', () => {
   it('keeps each tab’s draft and attachments: a draft typed for one tab never sends from another', async () => {
     const { sidecar, tab } = setup();
     const composer = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' });
+    const sentTo = () => sidecar.streams.filter((stream) => stream.method === 'chat.send').map((stream) => stream.params.chatId);
     await userEvent.type(composer(), 'meant for main');
-    act(() => void fireEvent.keyDown(window, { key: '2', code: 'Digit2', altKey: true }));
+    const shot = new File([new Uint8Array([137, 80, 78, 71])], 'shot.png', { type: 'image/png' });
+    const imageSrc = 'data:image/png;base64,iVBORw==';
+    fireEvent.paste(composer(), { clipboardData: { files: [shot], types: ['Files'], getData: () => '' } });
+    expect(await screen.findByRole('img', { name: 'shot.png' })).toHaveAttribute('src', imageSrc);
 
+    act(() => void fireEvent.keyDown(window, { key: '2', code: 'Digit2', altKey: true }));
     expect(composer().value).toBe('');
+    expect(screen.queryByRole('list', { name: 'Attachments' })).toBeNull();
     await userEvent.type(composer(), '{Enter}');
     expect(sidecar.streams.some((stream) => stream.method === 'chat.send')).toBe(false);
 
+    await userEvent.type(composer(), 'meant for second{Enter}');
+    const secondSend = sidecar.live('chat.send', 'b').params;
+    expect(secondSend).toMatchObject({ chatId: 'b', text: 'meant for second' });
+    expect(secondSend).not.toHaveProperty('images');
+    expect(sentTo()).toEqual(['b']);
+
     await userEvent.click(tab(/^untitled chat/));
     expect(composer().value).toBe('meant for main');
+    const attachments = within(screen.getByRole('list', { name: 'Attachments' }));
+    expect(attachments.getByRole('img', { name: 'shot.png' })).toHaveAttribute('src', imageSrc);
+    await userEvent.type(composer(), '{Enter}');
+    expect(sidecar.live('chat.send', 'main').params).toMatchObject({
+      chatId: 'main',
+      text: 'meant for main',
+      images: [{ mimeType: 'image/png', data: 'iVBORw==' }],
+    });
+    expect(sentTo()).toEqual(['b', 'main']);
   });
 
   it('hands a background refusal’s queued messages back to their own tab’s composer only', async () => {
