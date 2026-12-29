@@ -12,7 +12,14 @@ import { humaneError } from '@core/transport/humane-error.ts';
 import { CHAT_SESSIONS } from '@features/chat/chat-sessions.service.ts';
 import { describeTab, ENGINES, GLYPH } from '@features/chat/engines.ts';
 import { ago, folderOf } from '@features/chat/session-label.ts';
-import { switcherShortcut } from '@features/chat/shortcuts.ts';
+import {
+  isJumpToLatestShortcut,
+  isNewChatShortcut,
+  newTabShortcut,
+  switcherShortcut,
+  tabCycleShortcut,
+  tabJumpShortcut,
+} from '@features/chat/shortcuts.ts';
 import { TAB_IDENTITIES } from '@features/chat/tab-identity.ts';
 import { BusyMarker } from './BusyMarker.tsx';
 import {
@@ -155,6 +162,19 @@ function SwitcherDialog({ onClose }: { onClose: () => void }) {
       case 'Tab':
         // The filter is the only stop: focus stays in the dialog.
         e.preventDefault();
+        break;
+      default:
+        // Keep chat shortcuts from the window without canceling native filter behavior.
+        // Ctrl+K still bubbles to the switcher's window listener.
+        if (
+          isNewChatShortcut(e.nativeEvent) ||
+          isJumpToLatestShortcut(e.nativeEvent) ||
+          newTabShortcut(e.nativeEvent) ||
+          tabJumpShortcut(e.nativeEvent) !== null ||
+          tabCycleShortcut(e.nativeEvent) !== null
+        ) {
+          e.stopPropagation();
+        }
         break;
     }
   };

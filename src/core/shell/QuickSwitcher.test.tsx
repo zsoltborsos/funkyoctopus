@@ -295,6 +295,42 @@ describe('QuickSwitcher', () => {
     expect(dialog()).not.toBeInTheDocument();
   });
 
+  it.each([
+    { name: 'Alt+N', init: { key: 'n', code: 'KeyN', altKey: true } },
+    { name: 'Ctrl+N', init: { key: 'n', code: 'KeyN', ctrlKey: true } },
+    { name: 'Alt+T', init: { key: 't', code: 'KeyT', altKey: true } },
+    ...['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((key) => ({
+      name: `Alt+${key}`, init: { key, code: `Digit${key}`, altKey: true },
+    })),
+    { name: 'Alt+PageUp', init: { key: 'PageUp', code: 'PageUp', altKey: true } },
+    { name: 'Alt+PageDown', init: { key: 'PageDown', code: 'PageDown', altKey: true } },
+    { name: 'Ctrl+End', init: { key: 'End', code: 'End', ctrlKey: true } },
+  ])('keeps $name from the window only while open, without canceling it', async ({ init }) => {
+    const { user } = setup();
+    const composer = screen.getByLabelText('composer');
+    await user.click(composer);
+    await user.keyboard(CTRL_K);
+    const filter = screen.getByRole('combobox');
+    expect(filter).toHaveFocus();
+
+    const onWindowKeyDown = vi.fn<(event: KeyboardEvent) => void>();
+    window.addEventListener('keydown', onWindowKeyDown);
+    try {
+      expect(fireEvent.keyDown(filter, init)).toBe(true);
+      expect(onWindowKeyDown).not.toHaveBeenCalled();
+
+      await user.keyboard('{Escape}');
+      expect(dialog()).not.toBeInTheDocument();
+      expect(composer).toHaveFocus();
+      onWindowKeyDown.mockClear();
+
+      fireEvent.keyDown(composer, init);
+      expect(onWindowKeyDown).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener('keydown', onWindowKeyDown);
+    }
+  });
+
   it('closes on Esc and puts focus back where it was, without the chat view hearing the Esc', async () => {
     const { user } = setup();
     const composer = screen.getByLabelText('composer');
@@ -330,6 +366,7 @@ describe('QuickSwitcher', () => {
 
     await user.keyboard(CTRL_K);
     expect(dialog()).toBeInTheDocument();
+    expect(screen.getByRole('combobox')).toHaveFocus();
     await user.keyboard(CTRL_K);
     expect(dialog()).not.toBeInTheDocument();
     expect(composer).toHaveFocus();
