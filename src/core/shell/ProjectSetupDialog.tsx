@@ -62,6 +62,8 @@ export function ProjectSetupDialog({ mode, onClose, onCreated, onRegistered }: {
     if (!busy) onClose();
   };
   const onKeyDown = (event: ReactKeyboardEvent) => {
+    // Keep window shortcuts out of the modal without canceling native control behavior.
+    event.stopPropagation();
     if (event.key === 'Escape') {
       // Marked handled: the chat view's window listener stops a turn on Esc.
       event.preventDefault();

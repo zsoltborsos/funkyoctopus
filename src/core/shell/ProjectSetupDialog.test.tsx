@@ -41,6 +41,48 @@ async function open(item: 'New project…' | 'Find projects to register…', sca
   return { ...orchestrator, move, dialog: within(screen.getByRole('dialog')) };
 }
 
+function expectShortcutBubbling(target: HTMLElement, reachesWindow: boolean) {
+  const shortcuts: KeyboardEventInit[] = [
+    { altKey: true, key: 'n', code: 'KeyN' },
+    { ctrlKey: true, key: 'n', code: 'KeyN' },
+    { altKey: true, key: 't', code: 'KeyT' },
+    { altKey: true, key: '1', code: 'Digit1' },
+    { altKey: true, key: 'PageUp', code: 'PageUp' },
+    { altKey: true, key: 'PageDown', code: 'PageDown' },
+    { ctrlKey: true, key: 'k', code: 'KeyK' },
+    { ctrlKey: true, key: 'End', code: 'End' },
+  ];
+  const listener = vi.fn<(event: KeyboardEvent) => void>();
+  window.addEventListener('keydown', listener);
+  try {
+    for (const shortcut of shortcuts) {
+      listener.mockClear();
+      const chord = `${shortcut.altKey ? 'Alt' : 'Ctrl'}+${shortcut.key}`;
+      expect(fireEvent.keyDown(target, shortcut), chord).toBe(true);
+      expect(listener, chord).toHaveBeenCalledTimes(reachesWindow ? 1 : 0);
+    }
+  } finally {
+    window.removeEventListener('keydown', listener);
+  }
+}
+
+it.each([
+  ['New project…', 'NAME'],
+  ['Find projects to register…', 'Name for /home/you/projects/robot'],
+] as const)('%s keeps shortcuts from reaching window until it closes', async (item, label) => {
+  const { dialog } = await open(item);
+  const input = await dialog.findByLabelText(label);
+  input.focus();
+  expect(input).toHaveFocus();
+  expectShortcutBubbling(input, false);
+
+  expect(fireEvent.keyDown(input, { key: 'Escape' })).toBe(false);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  const workingFolder = screen.getByLabelText('Working folder');
+  expect(workingFolder).toHaveFocus();
+  expectShortcutBubbling(workingFolder, true);
+});
+
 describe('New project', () => {
   it('creates in the chosen root, refreshes the list and moves the tab there', async () => {
     const { dialog, createProject, discoverProjects, move } = await open('New project…');
@@ -48,7 +90,12 @@ describe('New project', () => {
     const name = await dialog.findByLabelText('NAME');
     expect(name).toHaveFocus();
     expect(dialog.getByRole('button', { name: 'CREATE' })).toBeDisabled();
-    await userEvent.selectOptions(dialog.getByLabelText('IN'), '/home/you/work');
+    const root = dialog.getByLabelText('IN');
+    await userEvent.tab();
+    expect(root).toHaveFocus();
+    await userEvent.tab({ shift: true });
+    expect(name).toHaveFocus();
+    await userEvent.selectOptions(root, '/home/you/work');
     await userEvent.type(name, ' new-thing {Enter}');
     expect(createProject.mock.calls).toEqual([['new-thing', '/home/you/work']]);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -72,8 +119,10 @@ describe('New project', () => {
     await userEvent.type(await dialog.findByLabelText('NAME'), 'slow{Enter}');
     expect(dialog.getByRole('button', { name: 'CREATING…' })).toBeDisabled();
     // Focus stays inside, or Esc would reach the chat view and stop a running turn.
-    expect(screen.getByRole('dialog')).toHaveFocus();
-    expect(fireEvent.keyDown(document.activeElement!, { key: 'Escape' })).toBe(false);
+    const panel = screen.getByRole('dialog');
+    expect(panel).toHaveFocus();
+    expectShortcutBubbling(panel, false);
+    expect(fireEvent.keyDown(panel, { key: 'Escape' })).toBe(false);
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(createProject).toHaveBeenCalledTimes(1);
   });
@@ -118,6 +167,20 @@ describe('Find projects', () => {
     expect(dialog.queryByLabelText('Register /home/you/projects/notes')).toBeNull();
     expect(dialog.getByRole('button', { name: 'REGISTER 1' })).toBeEnabled();
     await waitFor(() => expect(discoverProjects.mock.calls.length).toBeGreaterThan(before));
+  });
+
+  it('keeps shortcuts inside the dialog while registering', async () => {
+    const { dialog, registerProject } = await open('Find projects to register…');
+    registerProject.mockReturnValueOnce(new Promise(() => undefined));
+    await userEvent.click(await dialog.findByLabelText('Register /home/you/projects/robot'));
+    await userEvent.click(dialog.getByRole('button', { name: 'REGISTER 1' }));
+    expect(dialog.getByRole('button', { name: 'REGISTERING…' })).toBeDisabled();
+    const panel = screen.getByRole('dialog');
+    expect(panel).toHaveFocus();
+    expectShortcutBubbling(panel, false);
+    expect(fireEvent.keyDown(panel, { key: 'Escape' })).toBe(false);
+    expect(panel).toBeInTheDocument();
+    expect(registerProject).toHaveBeenCalledTimes(1);
   });
 
   it('says so when nothing is left', async () => {
