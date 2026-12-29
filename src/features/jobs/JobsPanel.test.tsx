@@ -571,12 +571,13 @@ describe('JobsPanel', () => {
       await fillForm(user);
       await user.click(screen.getByRole('button', { name: 'PROPOSE' }));
       await waitFor(() => expect(screen.getByRole('button', { name: 'QUEUE' })).toBeEnabled());
+      refresh.mockClear(); // Ignore the refresh that ran when the panel mounted.
       await user.click(screen.getByRole('button', { name: 'QUEUE' }));
-      await waitFor(() => expect(refresh).toHaveBeenCalled());
       expect(currentChat).toHaveBeenCalledOnce();
       expect(queue).toHaveBeenCalledOnce();
       expect(queue).toHaveBeenCalledWith(PROPOSAL.path, 'fo:/fixture/session.jsonl');
       await waitFor(() => expect(screen.queryByLabelText('Goal')).not.toBeInTheDocument());
+      expect(refresh).toHaveBeenCalledOnce();
     });
 
     it('queues without an origin when the pinned chat has closed', async () => {
