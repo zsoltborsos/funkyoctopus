@@ -342,10 +342,16 @@ describe('ScoutGrid running scouts', () => {
 
     update({ scouts: makeScouts() });
     expect(vi.getTimerCount()).toBe(1);
-    // A second no longer moves anything; five minutes do.
-    act(() => { vi.advanceTimersByTime(1000); });
+    // Neither label changes until the first idle minute elapses.
+    act(() => { vi.advanceTimersByTime(60_000 - 1); });
     expect(within(cell(A, 'state')).getByText('35m ago · 2 drafts')).toBeInTheDocument();
-    act(() => { vi.advanceTimersByTime(5 * 60_000 - 1000); });
+    expect(within(cell(A, 'state')).getByText('next in 40m')).toBeInTheDocument();
+
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(within(cell(A, 'state')).queryByText('36m ago · 2 drafts')).not.toBeNull();
+    expect(within(cell(A, 'state')).getByText('next in 39m')).toBeInTheDocument();
+
+    act(() => { vi.advanceTimersByTime(4 * 60_000); });
     expect(within(cell(A, 'state')).getByText('40m ago · 2 drafts')).toBeInTheDocument();
     expect(within(cell(A, 'state')).getByText('next in 35m')).toBeInTheDocument();
   });
