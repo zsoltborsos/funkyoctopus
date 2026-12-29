@@ -10,6 +10,7 @@ import {
   type ChatTimelineItem,
   type ProjectCatalog,
   type ProjectOption,
+  type ProjectScan,
 } from '@shared/transport/protocol.ts';
 
 export interface ChatHandlers {
@@ -51,6 +52,19 @@ export class ChatOrchestrator {
   /** Canonicalise a typed folder path into a selectable project option. */
   resolveProject(path: string): Promise<ProjectOption> {
     return this.transport.call('projects.resolve', { path });
+  }
+
+  /** The project roots, and what they hold that Leeboard does not know. */
+  scanProjects(): Promise<ProjectScan> {
+    return this.transport.call('projects.scan', {});
+  }
+
+  createProject(name: string, root: string): Promise<ProjectOption> {
+    return this.transport.call('projects.create', { name, root });
+  }
+
+  registerProject(path: string, name: string): Promise<ProjectOption> {
+    return this.transport.call('projects.register', { path, name });
   }
 
   /** Re-root, and get back the transcript of that root's resumed conversation. */

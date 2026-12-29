@@ -5,9 +5,12 @@ import { useTabIdentity } from '@features/chat/useTabIdentity.ts';
 import type { Project } from '@features/settings/preferences.types.ts';
 import type { ProjectCatalog } from '@shared/transport/protocol.ts';
 import { BusyMarker } from './BusyMarker.tsx';
+import { ProjectSetupDialog, type ProjectSetupMode } from './ProjectSetupDialog.tsx';
 
 /** Sentinel select value for the "Open folder…" typed-path option. */
 const OPEN_FOLDER = '__open-folder__';
+/** Sentinel select values that open the project dialog. */
+const SETUP: Record<string, ProjectSetupMode> = { '__new-project__': 'create', '__find-projects__': 'find' };
 
 /** A configured root that is not a strict descendant of another remaining folder. */
 function topLevelRoots(paths: string[]): string[] {
@@ -60,6 +63,7 @@ export function ProjectSelector() {
   const { folder, switching, error, pick: pickFolder } = useTabIdentity();
   const [catalog, setCatalog] = useState<ProjectCatalog | null>(null);
   const [opening, setOpening] = useState(false);
+  const [setup, setSetup] = useState<ProjectSetupMode | null>(null);
   const [typedPath, setTypedPath] = useState('');
   const [typedError, setTypedError] = useState<string | null>(null);
   const catalogRequest = useRef<Promise<void> | null>(null);
@@ -123,96 +127,117 @@ export function ProjectSelector() {
   const selected = current?.id ?? '';
 
   return (
-    <label className="mb-3 flex flex-col gap-1 border-b border-border pb-3 font-mono text-xs text-muted">
-      <span className="flex items-center justify-between gap-2 whitespace-nowrap">
-        WORKING FOLDER
-        {switching && <BusyMarker label="switching…" />}
-      </span>
-      <select
-        aria-label="Working folder"
-        value={selected}
-        disabled={switching}
-        onFocus={refreshCatalog}
-        onPointerDown={refreshCatalog}
-        onChange={(event) => {
-          const value = event.target.value;
-          if (value === OPEN_FOLDER) {
-            setOpening(true);
-            return;
-          }
-          const project =
-            [...known, ...shownFolders, ...retained].find(
-              (candidate) => candidate.id === value,
-            ) ?? null;
-          pick(project);
-        }}
-        className="min-w-0 rounded border border-border bg-bg py-1.5 pl-2 pr-6 text-text disabled:cursor-wait disabled:opacity-60"
-      >
-        <option value="">Global · {globalRoot || 'workspace'}</option>
-        {retained.map((project) => (
-          <option key={project.id} value={project.id}>
-            {project.name}
-          </option>
-        ))}
-        {known.length > 0 && (
-          <optgroup label="Known projects">
-            {[...known]
-              .sort(
-                (a, b) =>
-                  a.name.localeCompare(b.name) || a.path.localeCompare(b.path),
-              )
-              .map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.name}
+    <>
+      <label className="mb-3 flex flex-col gap-1 border-b border-border pb-3 font-mono text-xs text-muted">
+        <span className="flex items-center justify-between gap-2 whitespace-nowrap">
+          WORKING FOLDER
+          {switching && <BusyMarker label="switching…" />}
+        </span>
+        <select
+          aria-label="Working folder"
+          value={selected}
+          disabled={switching}
+          onFocus={refreshCatalog}
+          onPointerDown={refreshCatalog}
+          onChange={(event) => {
+            const value = event.target.value;
+            if (value === OPEN_FOLDER) {
+              setOpening(true);
+              return;
+            }
+            const mode = SETUP[value];
+            if (mode) {
+              setSetup(mode);
+              return;
+            }
+            const project =
+              [...known, ...shownFolders, ...retained].find(
+                (candidate) => candidate.id === value,
+              ) ?? null;
+            pick(project);
+          }}
+          className="min-w-0 rounded border border-border bg-bg py-1.5 pl-2 pr-6 text-text disabled:cursor-wait disabled:opacity-60"
+        >
+          <option value="">Global · {globalRoot || 'workspace'}</option>
+          {retained.map((project) => (
+            <option key={project.id} value={project.id}>
+              {project.name}
+            </option>
+          ))}
+          {known.length > 0 && (
+            <optgroup label="Known projects">
+              {[...known]
+                .sort(
+                  (a, b) =>
+                    a.name.localeCompare(b.name) || a.path.localeCompare(b.path),
+                )
+                .map((project) => (
+                  <option key={project.id} value={project.id}>
+                    {project.name}
+                  </option>
+                ))}
+            </optgroup>
+          )}
+          {shownFolders.length > 0 && (
+            <optgroup label="Folders">
+              {shownFolders.map((folder) => (
+                <option key={folder.id} value={folder.id}>
+                  {relativeLabel(folder.path, roots)}
                 </option>
               ))}
-          </optgroup>
+            </optgroup>
+          )}
+          <option value={OPEN_FOLDER}>Open folder…</option>
+          <option value="__new-project__">New project…</option>
+          <option value="__find-projects__">Find projects to register…</option>
+        </select>
+        {opening && (
+          <span className="flex items-center gap-1">
+            <input
+              aria-label="Folder path"
+              placeholder="/path/to/folder or ~/…"
+              value={typedPath}
+              onChange={(event) => {
+                setTypedPath(event.target.value);
+                setTypedError(null);
+              }}
+              className="min-w-0 flex-1 rounded border border-border bg-bg px-2 py-1 text-text"
+            />
+            <button
+              type="button"
+              onClick={() => void openTyped()}
+              className="rounded border border-border px-2 py-1 text-text hover:bg-border/40"
+            >
+              OPEN
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpening(false);
+                setTypedPath('');
+                setTypedError(null);
+              }}
+              className="rounded border border-border px-2 py-1 text-muted hover:bg-border/40"
+            >
+              CANCEL
+            </button>
+          </span>
         )}
-        {shownFolders.length > 0 && (
-          <optgroup label="Folders">
-            {shownFolders.map((folder) => (
-              <option key={folder.id} value={folder.id}>
-                {relativeLabel(folder.path, roots)}
-              </option>
-            ))}
-          </optgroup>
-        )}
-        <option value={OPEN_FOLDER}>Open folder…</option>
-      </select>
-      {opening && (
-        <span className="flex items-center gap-1">
-          <input
-            aria-label="Folder path"
-            placeholder="/path/to/folder or ~/…"
-            value={typedPath}
-            onChange={(event) => {
-              setTypedPath(event.target.value);
-              setTypedError(null);
-            }}
-            className="min-w-0 flex-1 rounded border border-border bg-bg px-2 py-1 text-text"
-          />
-          <button
-            type="button"
-            onClick={() => void openTyped()}
-            className="rounded border border-border px-2 py-1 text-text hover:bg-border/40"
-          >
-            OPEN
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setOpening(false);
-              setTypedPath('');
-              setTypedError(null);
-            }}
-            className="rounded border border-border px-2 py-1 text-muted hover:bg-border/40"
-          >
-            CANCEL
-          </button>
-        </span>
+        {typedError && <span className="text-danger">{typedError}</span>}
+        {error && <span role="alert" className="text-danger">could not switch folder: {error}</span>}
+      </label>
+      {setup && (
+        <ProjectSetupDialog
+          mode={setup}
+          onClose={() => setSetup(null)}
+          onRegistered={refreshCatalog}
+          onCreated={(project) => {
+            setSetup(null);
+            refreshCatalog();
+            pick(project);
+          }}
+        />
       )}
-      {typedError && <span className="text-danger">{typedError}</span>}
-      {error && <span role="alert" className="text-danger">could not switch folder: {error}</span>}
-    </label>
+    </>
   );
 }

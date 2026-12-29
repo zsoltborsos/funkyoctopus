@@ -611,6 +611,32 @@ export interface ProjectCatalog {
   folders: ProjectOption[];
 }
 
+/** A folder in the project roots that Leeboard does not know. */
+export interface ProjectCandidate {
+  path: string;
+  /** Its folder name as a valid project name; the owner may change it. */
+  name: string;
+  /** `empty-repo` has no commit yet; `folder` has no git at all. Both get a first commit when registered. */
+  kind: 'repo' | 'empty-repo' | 'folder';
+}
+
+export interface ProjectScan {
+  /** The configured project roots that exist: where a new project can go. */
+  roots: string[];
+  candidates: ProjectCandidate[];
+}
+
+export interface ProjectCreateParams {
+  name: string;
+  /** One of `ProjectScan.roots`. */
+  root: string;
+}
+
+export interface ProjectRegisterParams {
+  path: string;
+  name: string;
+}
+
 export interface ProjectResolveParams {
   path: string;
 }
@@ -1568,6 +1594,9 @@ export interface WireCalls {
   'chat.rename': { params: ChatRenameParams; result: ChatSessionInfo | null };
   'projects.discover': { params: NoParams; result: ProjectCatalog };
   'projects.resolve': { params: ProjectResolveParams; result: ProjectOption };
+  'projects.scan': { params: NoParams; result: ProjectScan };
+  'projects.create': { params: ProjectCreateParams; result: ProjectOption };
+  'projects.register': { params: ProjectRegisterParams; result: ProjectOption };
   'vault.resolve': { params: VaultResolveParams; result: boolean };
   'models.list': { params: NoParams; result: ModelOption[] };
   'leeboard.brief': { params: ChatSlotParams; result: LeeboardBriefResult };

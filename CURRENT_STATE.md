@@ -284,6 +284,15 @@ table method is unregistered. Results are not checked at runtime.
   tab keeps its own folder, held by its sidecar slot (decision 16). A pick
   shows at once, marked "switching…", until `chat.setRoot` answers; a failed
   one goes back to the folder before and says why under the selector.
+  Two entries open a dialog (`ProjectSetupDialog.tsx`, `server/src/projects/project-setup.ts`):
+  - **New project…** makes a folder in a project root with starter files (`.gitignore`, `README.md`,
+    `AGENTS.md`, `CLAUDE.md`, `CURRENT_STATE.md`, `TASKS.md`), a git repo with one commit and no
+    remote, registers it with Leeboard and moves the tab there.
+  - **Find projects to register…** lists the roots' git repos and plain folders that no registered
+    path covers. Ticked ones are registered; one without a commit first gets one holding only a
+    `.gitignore`. Helmraiser has no registry of its own: it takes any repo with a commit.
+  - A name Leeboard already uses is refused, because `lb project add` would merge the two. Nothing
+    is deleted on failure; the message says what is left.
 
 Nothing above is stubbed; every control reaches the sidecar.
 
@@ -513,12 +522,12 @@ decisions.
       and show on the tab.
     - **Caps (defaults):** 8 slots (`FUNKYOCTOPUS_MAX_CHATS`), at most 4
       running Claude processes (`FUNKYOCTOPUS_MAX_CLAUDE_RUNNING`).
-14. **FO consumes Leeboard read-only.** FO reads `lb project list --json` (the
+14. **FO consumes Leeboard read-only, but for registering projects.** FO reads `lb project list --json` (the
     project registry) and `lb brief` / `show` / `review` (never `--mark-seen`) / `list`
     (including all active holds). It writes no Leeboard entries and stores
-    nothing itself (non-goal 7). One write is agreed (owner, 2026-12-29) and not built yet:
-    `lb project add`, only on the owner's click (T14, T15). It injects nothing into sessions: agents run
-    `lb brief` from their own global instructions. `lb list --session` /
+    nothing itself (non-goal 7). One write is allowed (owner, 2026-12-29):
+    `lb project add`, only on the owner's click in the project dialog. It injects nothing
+    into sessions: agents run `lb brief` from their own global instructions. `lb list --session` /
     `--harness` are author filters, so FO never passes itself as either.
 15. **Ports off the common dev defaults.** Service 14787, dev sidecar 14788,
     dev Vite 14174 — below Linux's ephemeral range and clear of the

@@ -22,6 +22,9 @@ export const BAD_PARAMS = 'bad_params';
 /** `projects.resolve`: the path is missing or not a directory (not a transport failure). */
 export const FOLDER_NOT_FOUND = 'folder_not_found';
 
+/** `projects.create` / `projects.register`: refused, or stopped part-way; the message says which and what is left. */
+export const PROJECT_REFUSED = 'project_refused';
+
 /** `helmraiser.draft`: the project is not one of the projects Leeboard lists. */
 export const BAD_PROJECT = 'bad_project';
 

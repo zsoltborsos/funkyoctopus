@@ -8,6 +8,7 @@ import type { ClaudeSessionStore } from '../claude-code/sessions.ts';
 import { AsyncQueue } from '../util/async-queue.ts';
 import { config } from '../config.ts';
 import { discoverProjects, expandHome } from '../projects/project-discovery.ts';
+import { ProjectSetup } from '../projects/project-setup.ts';
 import { knownProjects } from '../projects/registry.ts';
 import { defaultLbRunner, type LbCliRunner } from '../leeboard/cli.ts';
 import type {
@@ -227,6 +228,14 @@ export function registerChatSeam(
     const option = { id: canonical, name: match?.name ?? (basename(canonical) || canonical), path: canonical, envTier: 'normal' } as const;
     return option;
   });
+  // The owner's clicks only (decision 14): nothing else in FO calls create or register.
+  const setup = new ProjectSetup({ run, roots: config.projectRoots });
+  registry.call('projects.scan', async () => {
+    const [roots, candidates] = await Promise.all([setup.roots(), setup.scan()]);
+    return { roots, candidates };
+  });
+  registry.call('projects.create', (params) => setup.create(params.name, params.root));
+  registry.call('projects.register', (params) => setup.register(params.path, params.name));
   // Routed by request id, which is unique per tool call: the slot waiting on it
   // answers. No chat id, so `fo vault approve <id>` works from anywhere.
   registry.call('vault.resolve', (params) => {
