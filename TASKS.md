@@ -1,6 +1,6 @@
 # FunkyOctopus — Confirmed Tasks
 <!-- state-files: 1 -->
-Next free ID: T13
+Next free ID: T14
 
 Only current, evidence-backed work belongs here. Remove completed tasks rather
 than preserving a progress history. Later tranches are headlines; their slices
@@ -67,6 +67,21 @@ there is no way to find an older or landed run from FO.
 **Acceptance:** find any past run, then open its timeline, verify, review,
 cost and reworks through `show --json` / `log --json` and the existing
 RunLog.
+
+## T13 — Make three tests catch the faults they describe
+- Status: doing
+- Updated: 2026-12-29
+- Summary: Three tests pass even when the behaviour they describe is broken.
+
+**Evidence:** one Helmraiser task each, checked against the tests on 29 Dec 2026:
+
+- `test-chatview-attachment-isolation`: the per-tab composer test never attaches a file, so an image
+  leaking into another chat tab would pass.
+- `test-new-task-refresh-after-queue`: the QUEUE test accepts any refresh, including the one made when
+  the panel opens.
+- `test-scout-grid-idle-clock-first-minute`: the one-minute clock test also passes with a five-minute clock.
+
+**Acceptance:** all three are merged, and each test fails when its fault is put in on purpose.
 
 ## Later (headlines only)
 
