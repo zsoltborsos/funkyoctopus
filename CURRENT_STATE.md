@@ -1,6 +1,6 @@
 # FunkyOctopus — Current State
 <!-- state-files: 1 -->
-As of: 2026-12-29 (main @ 2671b9b, plus project setup)
+As of: 2026-12-29 (main @ 018770f)
 
 Measured present truth: what is built, how it runs, how it is verified, what
 is missing, and the decisions in force. Each measured claim carries its own date;
@@ -303,8 +303,12 @@ Nothing above is stubbed; every control reaches the sidecar.
   `pi-coding-agent` 1.9.1) by owner choice. Claude Agent SDK **0.3.346**,
   exact-pinned, paired with Claude Code CLI 2.1.346 (live Claude Code runtime
   test 9/9 passed 2026-12-12).
-- `npm audit` (2026-12-12): 2 low, both minimatch 11.0.9 pinned by pi 1.10.0;
-  the fix is pi's to ship.
+- `npm audit` (2026-12-29): 2 moderate, 2 low; none high or critical.
+  - semver 7.8.5 (moderate, slow range parsing) and minimatch 11.0.9 (low), both
+    pinned by pi 1.10.0, which is itself listed as moderate because of them. pi
+    1.12.0 pins fixed versions of both, so promoting pi clears all three.
+  - hono 4.13.24 (low), through the Claude Agent SDK's MCP package. It affects only
+    the AWS Lambda adapters, which FO does not use; 4.13.26 has the fix.
 - TypeScript 6.0.3 (typescript-eslint 8.75.0 supports `<6.1.0` only; TypeScript 7 waits for it); Vite 8,
   Vitest 5, ESLint 10, puppeteer-core 26.
 - Node 26 or newer (`engines`, enforced by `service:install`).
