@@ -1,10 +1,14 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LbCliRunner } from '../leeboard/cli.ts';
 import { ProjectSetup } from './project-setup.ts';
+
+vi.mock('node:fs/promises', { spy: true });
 
 /** Real git in a temp root, a fake `lb` holding its registry in memory. */
 let scratch = '';
@@ -22,6 +26,14 @@ const lb: LbCliRunner = (args) => {
 };
 const setup = (run: LbCliRunner = lb) => new ProjectSetup({ run, roots: [root, join(scratch, 'missing')] });
 const adds = () => lbCalls.filter((args) => args[1] === 'add');
+
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve = (): void => undefined;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
 
 const git = (cwd: string, ...args: string[]) => {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_') || key.startsWith('GIT_CONFIG_')));
@@ -94,10 +106,44 @@ describe('create', () => {
   });
 
   it('lets only one of two creations with the same name through', async () => {
-    const one = setup();
-    const results = await Promise.allSettled([one.create('twice', root), one.create('twice', root)]);
-    expect(results.map((result) => result.status)).toEqual(['fulfilled', 'rejected']);
-    expect(adds()).toHaveLength(1);
+    const otherRoot = join(scratch, 'other-projects');
+    await mkdir(otherRoot);
+    const path = join(root, 'twice');
+    const firstAddStarted = deferred();
+    const releaseFirstAdd = deferred();
+    const run: LbCliRunner = async (args) => {
+      if (args[0] === 'project' && args[1] === 'add' && args[3] === `--path=${path}`) {
+        // Hold the add before it updates the registry, not just before it returns.
+        firstAddStarted.resolve();
+        await releaseFirstAdd.promise;
+      }
+      return lb(args);
+    };
+    const one = new ProjectSetup({ roots: [root, otherRoot], run });
+    const first = one.create('twice', root);
+    await Promise.race([firstAddStarted.promise, first]);
+
+    let outcomes;
+    try {
+      // Make root resolution promise-only so an unlocked request can list
+      // projects before the next turn, without racing filesystem callbacks.
+      vi.mocked(realpath).mockImplementation((path) => Promise.resolve().then(() => realpathSync(path)));
+      outcomes = Promise.allSettled([first, one.create('twice', otherRoot)]);
+      await nextTurn();
+    } finally {
+      vi.mocked(realpath).mockRestore();
+      releaseFirstAdd.resolve();
+    }
+
+    const [winner, loser] = await outcomes;
+    expect([winner.status, loser.status], 'only one registration across roots').toEqual(['fulfilled', 'rejected']);
+    expect(winner).toEqual({ status: 'fulfilled', value: { id: path, name: 'twice', path, envTier: 'normal' } });
+    expect(loser).toMatchObject({
+      status: 'rejected',
+      reason: { code: 'project_refused', message: 'Leeboard already has a project named twice' },
+    });
+    expect(adds()).toEqual([['project', 'add', 'twice', `--path=${path}`, '--json']]);
+    expect(await readdir(otherRoot)).toEqual([]);
   });
 
   it('writes nothing when Leeboard is missing or its project list cannot be read', async () => {
