@@ -216,9 +216,16 @@ describe('QuickSwitcher', () => {
     expect(screen.queryByRole('group', { name: 'Tabs' })).not.toBeInTheDocument();
 
     await user.clear(filter);
-    await user.type(filter, 'parser');
-    expect(options()).toEqual(['✻Fix the parserparser-repo']);
+    await user.type(filter, 'parser-repo');
+    expect(
+      screen.queryAllByRole('option', { name: /^Fix the parser/ }),
+      'folder-only query finds the open tab',
+    ).toHaveLength(1);
     expect(screen.queryByRole('group', { name: 'Views' })).not.toBeInTheDocument();
+
+    await user.clear(filter);
+    await user.type(filter, 'fix');
+    expect(options()).toEqual(['✻Fix the parserparser-repo']);
 
     await user.clear(filter);
     await user.type(filter, 'claude');
