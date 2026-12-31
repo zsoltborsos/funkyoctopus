@@ -2,7 +2,7 @@
  * `slots.json` (T2.3): load and write against a temp state dir. Nothing here
  * reads or writes the owner's `~/.local/state`.
  */
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -105,11 +105,21 @@ describe('slots.json: writing', () => {
   });
 
   it('writes atomically, privately, and leaves no staging file behind', async () => {
-    const writer = new SlotsWriter({ stateDir: dir, read: () => records, delayMs: 1 });
-    writer.schedule();
-    await settle();
-    expect(await readdir(dir)).toEqual(['slots.json']);
-    expect((await stat(slotsFilePath(dir))).mode & 0o777).toBe(0o600);
+    const path = slotsFilePath(dir);
+    const oldText = JSON.stringify({ version: 1, slots: records.slice(0, 1) });
+    await writeFile(path, oldText, { mode: 0o600 });
+
+    const oldReader = await open(path, 'r');
+    try {
+      const writer = new SlotsWriter({ stateDir: dir, read: () => records, delayMs: 1 });
+      writer.schedule();
+      await expect.poll(() => loadSlots(dir)).toEqual({ records, warnings: [] });
+      expect(await oldReader.readFile('utf8'), 'open slot reader lost previous contents').toBe(oldText);
+      expect(await readdir(dir)).toEqual(['slots.json']);
+      expect((await stat(path)).mode & 0o777).toBe(0o600);
+    } finally {
+      await oldReader.close();
+    }
   });
 
   it('skips a write that would not change the file', async () => {
