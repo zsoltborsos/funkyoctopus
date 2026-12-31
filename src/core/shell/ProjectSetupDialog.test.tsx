@@ -198,7 +198,18 @@ describe('Find projects', () => {
   it('keeps the actions and the commit warning outside the scrolling list', async () => {
     const { dialog } = await open('Find projects to register…');
     await userEvent.click(await dialog.findByLabelText('Register /home/you/projects/notes'));
-    const footer = within(dialog.getByRole('group', { name: 'Actions' }));
+    const gitRepos = dialog.getByRole('region', { name: 'Git repos' });
+    const folders = dialog.getByRole('region', { name: 'Folders without git' });
+    const actions = dialog.getByRole('group', { name: 'Actions' });
+
+    // Find the shared candidate container without assuming either region is a direct child.
+    let candidateScroller = gitRepos.parentElement;
+    while (candidateScroller && !candidateScroller.contains(folders)) {
+      candidateScroller = candidateScroller.parentElement;
+    }
+
+    expect(candidateScroller?.contains(actions), 'registration actions are outside the candidate scroller').toBe(false);
+    const footer = within(actions);
     expect(footer.getByRole('button', { name: 'REGISTER 1' })).toBeEnabled();
     expect(footer.getByText(/commits only a/)).toBeInTheDocument();
     expect(footer.queryByRole('checkbox')).toBeNull();
