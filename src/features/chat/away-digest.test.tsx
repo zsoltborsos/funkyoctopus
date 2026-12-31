@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Container } from '@core/container/container.ts';
 import { ContainerProvider } from '@core/container/ContainerContext.tsx';
@@ -7,9 +7,9 @@ import { ShellProvider } from '@core/shell/ShellProvider.tsx';
 import { useShell } from '@core/shell/useShell.ts';
 import { MemoryStorageAdapter } from '@shared/storage/memory-storage.adapter.ts';
 import { PreferencesService } from '@features/settings/preferences.service.ts';
-import type { ChatChunk, HelmraiserEvent } from '@shared/transport/protocol.ts';
+import type { ChatChunk, ChatTimelineItem, HelmraiserEvent } from '@shared/transport/protocol.ts';
 import type { ChatHandlers, ChatOrchestrator } from './chat-orchestrator.client.ts';
-import { ChatSession } from './chat-session.service.ts';
+import { ChatSession, type ConnectionStateSource } from './chat-session.service.ts';
 import type { WorkflowClient } from '@features/jobs/workflow.client.ts';
 import type { SystemClient } from '@features/status/system.client.ts';
 import {
@@ -35,6 +35,7 @@ interface Harness {
   chat: ChatSession;
   send: ChatHandlers[];
   chatObserver: (chunk: ChatChunk) => void;
+  reconnectWithTranscript: (items: ChatTimelineItem[]) => void;
   helmraiser: (event: HelmraiserEvent) => void;
   stop: () => void;
 }
@@ -51,6 +52,20 @@ async function harness(): Promise<Harness> {
   const now = { value: 1_000_000 };
   const send: ChatHandlers[] = [];
   let chatObserver = (_chunk: ChatChunk): void => undefined;
+  let storedTranscript: ChatTimelineItem[] = [];
+  let chatConnectionState: 'open' | 'closed' = 'open';
+  const chatConnectionListeners = new Set<() => void>();
+  const chatConnection: ConnectionStateSource = {
+    getState: () => chatConnectionState,
+    subscribe: (listener) => {
+      chatConnectionListeners.add(listener);
+      return () => chatConnectionListeners.delete(listener);
+    },
+  };
+  function setChatConnectionState(state: typeof chatConnectionState): void {
+    chatConnectionState = state;
+    for (const listener of chatConnectionListeners) listener();
+  }
   const orchestrator = {
     send: (_text: string, handlers: ChatHandlers) => {
       send.push(handlers);
@@ -60,11 +75,11 @@ async function harness(): Promise<Harness> {
       chatObserver = handlers.onChunk;
       return () => undefined;
     },
-    transcript: () => Promise.resolve([]),
+    transcript: () => Promise.resolve(storedTranscript),
     listChats: () => Promise.resolve([]),
     currentChat: () => Promise.resolve(null),
   } as unknown as ChatOrchestrator;
-  const chat = new ChatSession(orchestrator, undefined, 'this-tab');
+  const chat = new ChatSession(orchestrator, chatConnection, 'this-tab');
 
   let helmraiser = (_event: HelmraiserEvent): void => undefined;
   const workflow = {
@@ -109,10 +124,16 @@ async function harness(): Promise<Harness> {
     chat,
     send,
     chatObserver: (chunk) => chatObserver(chunk),
+    reconnectWithTranscript: (items) => {
+      setChatConnectionState('closed');
+      storedTranscript = items;
+      setChatConnectionState('open');
+    },
     helmraiser: (event) => helmraiser(event),
     stop: () => {
       stopDigest();
       stopNotifications();
+      chat.dispose();
     },
   };
 }
@@ -353,11 +374,22 @@ describe('away digest live integration', () => {
 
   it('stored transcript reconciliation does not manufacture digest entries', async () => {
     const h = await harness();
-    hide(h);
-    // A visibility event by itself, with no live event delivery, remains empty.
-    fireEvent(document, new Event('unrelated'));
-    showAfter(h, 60_000);
-    expect(h.digest.getSnapshot()).toBeNull();
-    h.stop();
+    try {
+      const stored: ChatTimelineItem[] = [{
+        id: 'stored-assistant',
+        role: 'assistant',
+        historical: true,
+        createdAt: h.now.value - 1_000,
+        steps: [{ kind: 'text', text: 'Stored reply' }],
+      }];
+      expect(h.chat.getSnapshot().messages).toHaveLength(0);
+      hide(h);
+      h.reconnectWithTranscript(stored);
+      await vi.waitFor(() => expect(h.chat.getSnapshot().messages).toEqual(stored));
+      showAfter(h, 60_000);
+      expect(h.digest.getSnapshot(), 'transcript readback is not live activity').toBeNull();
+    } finally {
+      h.stop();
+    }
   });
 });
