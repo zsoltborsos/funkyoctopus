@@ -35,7 +35,7 @@ import { isJumpToLatestShortcut, isNewChatShortcut, isStopShortcut } from './sho
 import { useComposerHistory } from './useComposerHistory.ts';
 import { useSlashCommands } from './useSlashCommands.ts';
 import { SlashPalette } from './SlashPalette.tsx';
-import { SLASH_LIST_ID, actionFor, filterCommands, slashOptionId, slashQuery } from './slash-commands.ts';
+import { PI_BUILTINS, SLASH_LIST_ID, actionFor, filterCommands, slashOptionId, slashQuery } from './slash-commands.ts';
 import type { ChatCommand } from '@shared/transport/protocol.ts';
 import {
   attachmentsFromImages,
@@ -267,8 +267,11 @@ export function ChatPanel() {
   };
 
   const doSend = (): void => {
-    // `/compact …` or `/rename …` typed out runs FO's own action instead of going as text.
-    const action = chatAttachments.length === 0 && commandList ? actionFor(chatDraft, commandList.commands) : null;
+    // pi's FO actions run even before the palette catalog has loaded.
+    const actionCommands = kind === 'pi' ? PI_BUILTINS : commandList?.commands;
+    const action = chatAttachments.length === 0 && actionCommands
+      ? actionFor(chatDraft, actionCommands)
+      : null;
     if (action) {
       inputHistory.record(chatDraft.trim());
       runAction(action.command, action.args);

@@ -1731,6 +1731,76 @@ describe('ChatPanel slash palette (T2.4b)', () => {
     return { promise, resolve };
   }
 
+  it('renames a fresh pi chat from a pasted command without loading the catalog', async () => {
+    const user = userEvent.setup();
+    const { sink } = renderChat('pong', [], false, { chatId: 'cold-pi-rename' });
+    await user.click(composerBox());
+    await user.paste('/rename Release review');
+    await user.keyboard('{Enter}');
+
+    expect(sink.renames).toEqual(['Release review']);
+    expect(sink.sends).toEqual([]);
+    expect(sink.commandsAsked).toBe(0);
+  });
+
+  it('runs pasted compact with multiline instructions before loading the catalog', async () => {
+    const user = userEvent.setup();
+    const { sink } = renderChat('pong', [], false, { chatId: 'cold-pi-compact' });
+    await user.click(composerBox());
+    await user.paste('/compact keep the API notes\nand tests');
+    await user.keyboard('{Enter}');
+
+    expect(sink.compacts).toEqual(['keep the API notes\nand tests']);
+    expect(sink.sends).toEqual([]);
+    expect(sink.commandsAsked).toBe(0);
+  });
+
+  it('opens the inline name prompt for /name while the pi catalog is pending', async () => {
+    const user = userEvent.setup();
+    const lookup = deferred<ChatCommandsResult>();
+    const { sink } = renderChat('pong', [], false, {
+      chatId: 'pending-pi-name',
+      commands: () => lookup.promise,
+    });
+    await user.type(composerBox(), '/name');
+    expect(sink.commandsAsked).toBe(1);
+    expect(options()).toEqual([]);
+    await user.keyboard('{Enter}');
+
+    const name = screen.getByRole('textbox', { name: 'Chat name' });
+    expect(sink.renames).toEqual([]);
+    expect(sink.sends).toEqual([]);
+    await user.type(name, 'Second review{Enter}');
+    expect(sink.renames).toEqual(['Second review']);
+    expect(sink.sends).toEqual([]);
+  });
+
+  it('sends a pasted /rename as text in a fresh Claude tab', async () => {
+    const user = userEvent.setup();
+    const { sink } = renderChat('pong', [], false, { chatId: 'cold-claude-rename' }, {}, undefined, 'claude-code');
+    await user.click(composerBox());
+    await user.paste('/rename Release review');
+    await user.keyboard('{Enter}');
+
+    expect(sink.sends).toEqual(['/rename Release review']);
+    expect(sink.renames).toEqual([]);
+    expect(sink.compacts).toEqual([]);
+  });
+
+  it('sends a pasted pi /rename as text when a path is attached', async () => {
+    const user = userEvent.setup();
+    const { sink } = renderChat('pong', [], false, { chatId: 'cold-pi-rename-with-path' });
+    await user.click(composerBox());
+    await user.paste('/home/z/a.ts');
+    expect(screen.getByRole('list', { name: 'Attachments' })).toHaveTextContent('/home/z/a.ts');
+    await user.paste('/rename Release review');
+    await user.keyboard('{Enter}');
+
+    expect(sink.sends).toEqual(['/rename Release review\n\n/home/z/a.ts']);
+    expect(sink.renames).toEqual([]);
+    expect(sink.compacts).toEqual([]);
+  });
+
   it('asks for the tab’s commands only once a / is typed, even after picking a folder', async () => {
     const user = userEvent.setup();
     const { sink, identity } = renderChat('pong', [], false, { commands: PI_COMMANDS });
