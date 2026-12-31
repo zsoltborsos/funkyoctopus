@@ -613,6 +613,50 @@ describe('LeeboardPanel: reading an entry', () => {
     expect(within(pane()).getByText('release: the tunnel closes')).toBeInTheDocument();
   });
 
+  it('refreshes the reply and status of the request already open', async () => {
+    const request = entry('request-check-release-ab12', 'Check the release');
+    const body = 'Can we ship this release?';
+    let shown: LeeboardShowResult = { entry: { ...request, body } };
+    const { open, pane, spine, asked } = mount([{ brief: brief() }], NO_REVIEW, () => shown, undefined, {
+      asked: [{ ...request, replied: false }],
+    });
+    await open('Inbox');
+    await userEvent.click(await within(pane()).findByText(request.title));
+    const detail = within(pane());
+    const article = await detail.findByRole('article', { name: 'Leeboard entry' });
+    expect(article).toHaveTextContent(body);
+    expect(article).toHaveTextContent('· active ·');
+
+    shown = { entry: { ...request, status: 'done', body: `${body}\n\n## Reply (2026-10-19, agent)\n\nReady to ship.` } };
+    await userEvent.click(within(spine()).getByRole('button', { name: 'Refresh Leeboard' }));
+    expect(await detail.findByRole('heading', { name: 'Reply (2026-10-19, agent)' })).toBeInTheDocument();
+    const refreshed = detail.getByRole('article', { name: 'Leeboard entry' });
+    expect(refreshed).toHaveTextContent('Ready to ship.');
+    expect(refreshed).toHaveTextContent('· done ·');
+    expect(asked.shown).toEqual([request.id, request.id]);
+
+    await userEvent.click(detail.getByRole('button', { name: '← back' }));
+    expect(detail.getByRole('heading', { name: 'Asked from this tab 1' })).toBeInTheDocument();
+  });
+
+  it('shows a refresh failure in the open entry and still allows Back', async () => {
+    let shown: LeeboardShowResult = { entry: { ...originalHandoff, body: 'Build the panel.' } };
+    const { open, pane, spine } = mount(undefined, NO_REVIEW, () => shown);
+    await open('Inbox');
+    await userEvent.click(await within(pane()).findByText(originalHandoff.title));
+    const detail = within(pane());
+    expect(await detail.findByRole('article', { name: 'Leeboard entry' })).toHaveTextContent('Build the panel.');
+
+    shown = { entry: null, error: { code: 'leeboard_failed', message: 'lb show timed out' } };
+    await userEvent.click(within(spine()).getByRole('button', { name: 'Refresh Leeboard' }));
+    expect(await detail.findByText(/could not read Leeboard — lb show timed out/)).toBeInTheDocument();
+    expect(detail.queryByRole('article', { name: 'Leeboard entry' })).not.toBeInTheDocument();
+
+    await userEvent.click(detail.getByRole('button', { name: '← back' }));
+    expect(detail.getByRole('heading', { name: 'Addressed here 1' })).toBeInTheDocument();
+    expect(detail.getByText(originalHandoff.title)).toBeInTheDocument();
+  });
+
   it('an entry lb no longer knows says so', async () => {
     const { open, pane } = mount();
     await open('Inbox');
@@ -723,7 +767,7 @@ describe('LeeboardPanel: when it asks', () => {
   });
 
   it('keeps the inbox usable during a same-folder refresh', async () => {
-    const { open, pane, spine, rootsRead, readReview } = mountClaudeFolderSwitch();
+    const { open, pane, spine, rootsRead, readReview, asked } = mountClaudeFolderSwitch();
     await open('Inbox');
     const inbox = within(pane());
     expect(await inbox.findByText(originalHandoff.title)).toBeInTheDocument();
@@ -737,6 +781,7 @@ describe('LeeboardPanel: when it asks', () => {
     expect(inbox.getByRole('button', { name: 'take it' })).toBeEnabled();
     await act(() => { resolve(NO_REVIEW); return promise; });
     expect(refresh).toBeEnabled();
+    expect(asked.shown).toEqual([]);
   });
 
   it('asks once on mount, again on refresh, and again when the tab’s folder changes — never on its own', async () => {

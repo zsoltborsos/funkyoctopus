@@ -134,25 +134,30 @@ export interface UseLeeboardEntry {
   loading: boolean;
 }
 
-/** One entry's body, read when it is opened. */
-export function useLeeboardEntry(id: string): UseLeeboardEntry {
+/** One entry's body, read when it is opened and on manual refresh. */
+export function useLeeboardEntry(id: string, refreshRound: number): UseLeeboardEntry {
   const leeboard = useService(LEEBOARD);
-  // An answer counts only for the entry it was asked about; another id shows loading.
-  const [answer, setAnswer] = useState<{ id: string; entry: LeeboardEntryWithBody | null; error: HumaneError | null } | null>(null);
+  // An answer counts only for the current entry and refresh round.
+  const [answer, setAnswer] = useState<{
+    id: string;
+    refreshRound: number;
+    entry: LeeboardEntryWithBody | null;
+    error: HumaneError | null;
+  } | null>(null);
   useEffect(() => {
     let live = true;
     leeboard.show(id).then(
       (result) => {
-        if (live) setAnswer({ id, entry: result.entry, error: result.error ? humaneError(result.error, 'lb show failed') : null });
+        if (live) setAnswer({ id, refreshRound, entry: result.entry, error: result.error ? humaneError(result.error, 'lb show failed') : null });
       },
       (e: unknown) => {
-        if (live) setAnswer({ id, entry: null, error: humaneError(e, 'could not reach the sidecar') });
+        if (live) setAnswer({ id, refreshRound, entry: null, error: humaneError(e, 'could not reach the sidecar') });
       },
     );
     return () => {
       live = false;
     };
-  }, [leeboard, id]);
-  if (answer?.id !== id) return { entry: null, error: null, loading: true };
+  }, [leeboard, id, refreshRound]);
+  if (answer?.id !== id || answer.refreshRound !== refreshRound) return { entry: null, error: null, loading: true };
   return { entry: answer.entry, error: answer.error, loading: false };
 }

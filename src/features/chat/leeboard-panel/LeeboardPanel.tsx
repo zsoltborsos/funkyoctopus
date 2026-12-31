@@ -54,6 +54,7 @@ export function LeeboardPanel() {
   const [open, setOpen] = useState<TabId | null>(null);
   // An entry opened from any tab reads over it; "← back" returns to the tab.
   const [reading, setReading] = useState<string | null>(null);
+  const [entryRefreshRound, setEntryRefreshRound] = useState(0);
   const toggle = (tab: TabId) => {
     setOpen((current) => (current === tab ? null : tab));
     setReading(null);
@@ -125,7 +126,7 @@ export function LeeboardPanel() {
           </header>
           <div className="min-w-0 flex-1 overflow-y-auto p-4">
             {reading ? (
-              <EntryView id={reading} onBack={() => setReading(null)} />
+              <EntryView id={reading} refreshRound={entryRefreshRound} onBack={() => setReading(null)} />
             ) : shown.id === 'digest' ? (
               <div className="flex flex-col gap-4">
                 {takeIt.error && (
@@ -208,7 +209,10 @@ export function LeeboardPanel() {
         )}
         <button
           type="button"
-          onClick={refresh}
+          onClick={() => {
+            refresh();
+            setEntryRefreshRound((n) => n + 1);
+          }}
           disabled={loading}
           aria-label="Refresh Leeboard"
           title="Ask lb again"
@@ -705,8 +709,8 @@ function Housekeeping({ takeIt }: { takeIt: UseTakeIt }) {
 }
 
 /** One entry, read-only, its body as plain text: nothing in it is rendered as markup. */
-function EntryView({ id, onBack }: { id: string; onBack: () => void }) {
-  const { entry, error, loading } = useLeeboardEntry(id);
+function EntryView({ id, refreshRound, onBack }: { id: string; refreshRound: number; onBack: () => void }) {
+  const { entry, error, loading } = useLeeboardEntry(id, refreshRound);
   return (
     <div className="flex flex-col gap-3">
       <button
