@@ -1,5 +1,5 @@
 import type { AgentSession } from '@earendil-works/pi-coding-agent';
-import { PI_BUILTINS } from '../../../src/features/chat/slash-commands.ts';
+import { PI_BUILTINS } from '../../../src/shared/transport/pi-commands.ts';
 import type { ChatCommand } from '../../../src/shared/transport/protocol.ts';
 
 export { PI_BUILTINS };

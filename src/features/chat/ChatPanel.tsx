@@ -35,7 +35,8 @@ import { isJumpToLatestShortcut, isNewChatShortcut, isStopShortcut } from './sho
 import { useComposerHistory } from './useComposerHistory.ts';
 import { useSlashCommands } from './useSlashCommands.ts';
 import { SlashPalette } from './SlashPalette.tsx';
-import { PI_BUILTINS, SLASH_LIST_ID, actionFor, filterCommands, slashOptionId, slashQuery } from './slash-commands.ts';
+import { SLASH_LIST_ID, actionFor, filterCommands, slashOptionId, slashQuery } from './slash-commands.ts';
+import { PI_BUILTINS } from '@shared/transport/pi-commands.ts';
 import type { ChatCommand } from '@shared/transport/protocol.ts';
 import {
   attachmentsFromImages,
