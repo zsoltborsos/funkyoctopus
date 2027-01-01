@@ -700,7 +700,7 @@ describe('ChatView: tab keys', () => {
   const press = (init: KeyboardEventInit) => act(() => void fireEvent.keyDown(window, init));
 
   it('Alt+digit shows that tab, Alt+PageUp/PageDown cycle, Alt+T opens a tab on the shown engine', async () => {
-    const { sidecar } = setup();
+    const { sidecar, tab } = setup();
     press({ key: '2', code: 'Digit2', altKey: true });
     expect(selected()?.getAttribute('aria-label')).toBe('second tab — pi');
     press({ key: 'PageDown', code: 'PageDown', altKey: true });
@@ -711,6 +711,20 @@ describe('ChatView: tab keys', () => {
     press({ key: 't', code: 'KeyT', altKey: true });
     await waitFor(() =>
       expect(sidecar.calls.find((call) => call.method === 'chat.create')?.params).toMatchObject({ kind: 'pi' }),
+    );
+
+    sidecar.created(slot('c', 'claude-code'));
+    const claudeTab = tab(/— Claude$/);
+    await userEvent.click(claudeTab);
+    expect(selected()).toBe(claudeTab);
+
+    const beforeClaudeShortcut = sidecar.calls.length;
+    press({ key: 't', code: 'KeyT', altKey: true });
+    await waitFor(() =>
+      expect(
+        sidecar.calls.slice(beforeClaudeShortcut).find((call) => call.method === 'chat.create')?.params.kind,
+        'Alt+T follows the shown Claude engine',
+      ).toBe('claude-code'),
     );
   });
 
